@@ -36,6 +36,7 @@ sed 's/^942 .*/942 9007199254740992/' "$T/a" > "$T/round"          # the same do
 sed 's/^279 .*/279 5e49545539184364/' "$T/a" > "$T/inf"            # both infinite
 sed 's/^707 .*/707 7f00aa00bb00cc00/' "$T/a" > "$T/plain"
 head -n 4 "$T/a" > "$T/short"                                        # run B stopped after frame 707
+: > "$T/empty"
 
 AWKS="awk"
 command -v busybox >/dev/null 2>&1 && busybox awk 'BEGIN { exit 0 }' 2>/dev/null && AWKS="awk busybox_awk"
@@ -51,6 +52,10 @@ for a in $AWKS; do
     check "run B shorter" "$a" 1 "940" "$T/a" "$T/short"
     check "run A shorter" "$a" 1 "940" "$T/short" "$T/a"
     check "a file missing" "$a" 2 "ramhash-cmp.sh: can't read $T/none" "$T/a" "$T/none"
+    # a run that stopped before its first frame: an empty file (awk's NR == FNR would read B as A and say "same")
+    check "A empty" "$a" 2 "ramhash-cmp.sh: $T/empty is empty" "$T/empty" "$T/a"
+    check "B empty" "$a" 2 "ramhash-cmp.sh: $T/empty is empty" "$T/a" "$T/empty"
+    check "both empty" "$a" 2 "ramhash-cmp.sh: $T/empty is empty" "$T/empty" "$T/empty"
 done
 
 [ "$fails" -eq 0 ] || { echo "$fails of $n checks failed"; exit 1; }
