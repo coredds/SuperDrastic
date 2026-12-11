@@ -352,3 +352,9 @@ if(BANANADS_GENGIS)
     target_link_libraries(bananads-difftest PRIVATE gengis)
     target_compile_definitions(bananads-difftest PRIVATE BANANADS_GENGIS=1)
 endif()
+# difftest itself: the same settings twice give SAME, and a flipped VRAM byte or sound sample is found (BananaLinux
+# #270). The stress ROM comes from `python3 stressrom/build.py` at the SuperDrastic root; skipped without it.
+set(BANANADS_STRESS_ROM "${CMAKE_CURRENT_SOURCE_DIR}/../stressrom/out/dsstress-L5.nds" CACHE FILEPATH
+    "the stress ROM difftest's own test runs (stressrom/build.py's out/dsstress-L5.nds)")
+add_test(NAME difftest COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/difftest_test.sh $<TARGET_FILE:bananads-difftest> ${BANANADS_STRESS_ROM})
+set_tests_properties(difftest PROPERTIES SKIP_RETURN_CODE 77)

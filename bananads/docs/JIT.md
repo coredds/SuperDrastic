@@ -157,14 +157,22 @@ included. `gengis/README.md` lists what came from where.
 ## Testing a CPU back-end: `bananads-difftest`
 
 `tools/difftest.cpp` runs a ROM on two CPU configurations (default: interpreter, then JIT) and reports the
-first difference: the main-RAM bytes, both CPUs' registers, and how many pixels differ.
+first difference: what differed (`ram`, `regs`, `timing`, `vram`, `audio`), the main-RAM bytes, both CPUs'
+registers, VRAM's banks, and how many pixels differ.
 
 ```sh
 bananads-difftest --frames 600 rom.nds                         # all of main RAM at the end
 bananads-difftest --every --frames 600 rom.nds                 # stop at the first frame that differs
 bananads-difftest --region 0x02300000:0x4000 test.nds          # a test ROM's result block only
 bananads-difftest --a jit=on --b jit=on --b <a new option> rom.nds   # JIT against JIT with a change
+bananads-difftest --a jit=on --b jit=on --every --regs --timing --vram --audio --fresh-save rom.nds
+                                                               # the same build twice: must say SAME
 ```
+
+`--vram` hashes VRAM's banks A-I each compared frame, `--audio` the samples `SPU::ReadOutput` hands the frontend
+(a running hash over the frames so far). `tests/difftest_test.sh` (`ctest -R difftest`) checks that difftest sees:
+the same settings twice give SAME on the stress ROM, and a VRAM byte or a sound sample changed in run B
+(`--b test.vram_poke=1`, `--b test.audio_poke=1`, at frame 100) is found and named (BananaLinux #270).
 
 - **The interpreter against itself** gives the same RAM every run (checked on the stress ROM), so the
   harness is deterministic.

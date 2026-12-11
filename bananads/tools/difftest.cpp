@@ -17,6 +17,19 @@
 //                           show (a game that waits for VBlank absorbs it) shows here
 //     --fresh-save          delete the ROM's save (<save.dir>/<ROM name>.sav) before each run (a game that saves
 //                           during the run, e.g. Mario Kart DS's first start, would else start run B from run A's)
+//     --vram                hash all of VRAM too (banks A-I): a change that only reaches the pictures (a patch to the
+//                           2D or 3D path, a DMA to VRAM) shows here before main RAM, if it ever does
+//     --audio               hash the sound too: the samples SPU::ReadOutput hands the frontend, as headless drains
+//                           them each frame (headless.audio_dump's bytes), in a running hash over the frames so far
+//
+// The first line says what differed: "DIFFERENT after frame N: " and the parts that did, of ram, regs, timing,
+// vram, audio (with --every, at the first frame that differs). The report under it shows main RAM's bytes, the
+// registers, VRAM's banks (with --vram) and how many pixels differ.
+//
+// difftest's own check (tests/difftest_test.sh, BananaLinux #270) needs a difference it must find, so run B's
+// settings may hold two pokes (compiled in always; unset, they cost nothing): test.vram_poke=1 flips a byte of VRAM
+// bank A after frame 100, test.audio_poke=1 changes the first sample frame 100 hands the frontend (the copy that is
+// hashed: the run itself goes on as before).
 //
 // The two back-ends aren't cycle-exact with each other (melonDS's JIT counts cycles per block), so a game can
 // drift apart in timing without a bug. Test ROMs that compute, write a result block and halt are the reliable
@@ -44,7 +57,23 @@ struct Snapshot {
     std::vector<uint8_t> ram;
     std::vector<uint32_t> screens;
     uint32_t regs[2][17];
+    std::vector<uint8_t> vram[9];  // banks A-I (with --vram)
 };
+
+// A frame's hash, each part apart so that the first frame that differs can say what did. A part not asked for
+// stays 0 on both sides.
+enum { H_RAM, H_REGS, H_TIMING, H_VRAM, H_AUDIO, H_PARTS };
+static const char* const part_name[H_PARTS] = {"ram", "regs", "timing", "vram", "audio"};
+struct Hash {
+    uint64_t h[H_PARTS] = {};
+    bool operator!=(const Hash& o) const { return memcmp(h, o.h, sizeof(h)) != 0; }
+};
+static std::string differing(const Hash& a, const Hash& b) {
+    std::string s;
+    for (int p = 0; p < H_PARTS; p++)
+        if (a.h[p] != b.h[p]) s += (s.empty() ? "" : ", ") + std::string(part_name[p]);
+    return s;
+}
 
 struct Opts {
     std::string rom;
@@ -58,6 +87,8 @@ struct Opts {
     bool fresh = false;
     bool regs = false;
     bool timing = false;
+    bool vram = false;
+    bool audio = false;
 };
 
 // headless.input's format (src/video_headless.cpp): "<frame>:<keys>[:<frames held>]" separated by commas, keys joined
@@ -90,8 +121,7 @@ static std::vector<Press> parse_input(const std::string& spec) {
     return out;
 }
 
-static uint64_t fnv(const uint8_t* p, size_t n) {
-    uint64_t h = 1469598103934665603ull;
+static uint64_t fnv(const uint8_t* p, size_t n, uint64_t h = 1469598103934665603ull) {
     for (size_t i = 0; i < n; i++) h = (h ^ p[i]) * 1099511628211ull;
     return h;
 }
@@ -107,17 +137,21 @@ static Config base_config(const std::vector<std::string>& sets) {
 }
 
 // Runs to `stop` frames (or the first frame whose hash differs from `ref`, with --every) and snapshots it.
-static long run(const Opts& o, const std::vector<std::string>& sets, long stop, std::vector<uint64_t>* hashes,
-                const std::vector<uint64_t>* ref, Snapshot* snap) {
+static long run(const Opts& o, const std::vector<std::string>& sets, long stop, std::vector<Hash>* hashes,
+                const std::vector<Hash>* ref, Snapshot* snap) {
     const Config cfg = base_config(sets);
     if (o.fresh) {
         std::string name = o.rom.substr(o.rom.find_last_of('/') + 1);
         if (name.size() > 4 && name.compare(name.size() - 4, 4, ".nds") == 0) name.resize(name.size() - 4);
         unlink((cfg.str("save.dir", "/tmp/bananads-difftest") + "/" + name + ".sav").c_str());
     }
+    // the deliberate differences of difftest's own check (the header): frame 100 is f == 99
+    const bool vram_poke = cfg.flag("test.vram_poke", false), audio_poke = cfg.flag("test.audio_poke", false);
     Emu emu(cfg);
     if (!emu.load_rom(o.rom)) exit(2);
+    const melonDS::GPU& gpu = emu.nds()->GPU;
     const std::vector<Press> input = parse_input(o.input);
+    uint64_t audio = 1469598103934665603ull;  // the sound so far
     long f = 0;
     for (; f < stop; f++) {
         if (!input.empty()) {
@@ -127,20 +161,29 @@ static long run(const Opts& o, const std::vector<std::string>& sets, long stop, 
             emu.set_keys(keys);
         }
         emu.run_frame();
+        // (Emu hands out the DS read-only; the poke is the one write, into the emulator's own VRAM, so the run
+        // goes on with it as a real difference would)
+        if (vram_poke && f == 99) const_cast<melonDS::GPU&>(gpu).VRAM_A[0] ^= 0xFF;
+        // drained every frame whether --audio hashes it or not, as headless does: both runs do the same
         int16_t snd[4096 * 2];
-        while (emu.audio(snd, 4096) > 0) {}
+        bool first = true;
+        for (int n; (n = emu.audio(snd, 4096)) > 0; first = false) {
+            if (audio_poke && f == 99 && first) snd[0] ^= 0x5555;
+            if (o.audio) audio = fnv((const uint8_t*)snd, (size_t)n * 2 * sizeof(int16_t), audio);
+        }
         if (o.every && f < o.from && f != stop - 1) {
-            if (hashes) hashes->push_back(0);
+            if (hashes) hashes->push_back(Hash());
         } else if (o.every || f == stop - 1) {
+            Hash h;
             const uint8_t* ram = emu.main_ram();
             uint32_t off = o.len ? (o.addr & (emu.main_ram_size() - 1)) : 0;
             uint32_t n = o.len ? o.len : emu.main_ram_size();
-            uint64_t h = fnv(ram + off, n);
+            h.h[H_RAM] = fnv(ram + off, n);
             if (o.regs) {
                 uint32_t r[2][17];
                 emu.cpu_regs(0, r[0]);
                 emu.cpu_regs(1, r[1]);
-                h ^= fnv((const uint8_t*)r, sizeof(r)) * 31;
+                h.h[H_REGS] = fnv((const uint8_t*)r, sizeof(r));
             }
             if (o.timing) {
                 const melonDS::NDS& nds = *emu.nds();
@@ -148,8 +191,14 @@ static long run(const Opts& o, const std::vector<std::string>& sets, long stop, 
                 const uint64_t t[6] = {(uint64_t)(int64_t)g.CycleCount, g.Timestamp, g.GXStat,
                                        g.CmdFIFO.Level() | ((uint64_t)g.CmdPIPE.Level() << 32), nds.ARM9Timestamp,
                                        g.NumPolygons | ((uint64_t)g.NumVertices << 32)};
-                h ^= fnv((const uint8_t*)t, sizeof(t)) * 131;
+                h.h[H_TIMING] = fnv((const uint8_t*)t, sizeof(t));
             }
+            if (o.vram) {
+                uint64_t v = 1469598103934665603ull;
+                for (int b = 0; b < 9; b++) v = fnv(gpu.VRAM[b], gpu.VRAMMask[b] + 1, v);
+                h.h[H_VRAM] = v;
+            }
+            if (o.audio) h.h[H_AUDIO] = audio;
             if (hashes) hashes->push_back(h);
             if (ref && (size_t)f < ref->size() && (*ref)[o.every ? f : 0] != h) {
                 f++;
@@ -165,12 +214,14 @@ static long run(const Opts& o, const std::vector<std::string>& sets, long stop, 
         snap->screens.insert(snap->screens.end(), emu.bottom(), emu.bottom() + 256 * 192);
         emu.cpu_regs(0, snap->regs[0]);
         emu.cpu_regs(1, snap->regs[1]);
+        if (o.vram)
+            for (int b = 0; b < 9; b++) snap->vram[b].assign(gpu.VRAM[b], gpu.VRAM[b] + gpu.VRAMMask[b] + 1);
     }
     return f;
 }
 
-static void report(const Opts& o, const Snapshot& A, const Snapshot& B, long frame) {
-    printf("DIFFERENT after frame %ld\n", frame);
+static void report(const Opts& o, const Snapshot& A, const Snapshot& B, long frame, const std::string& what) {
+    printf("DIFFERENT after frame %ld: %s\n", frame, what.c_str());
     int shown = 0;
     uint32_t base = o.len ? o.addr : 0x02000000;
     for (size_t i = 0; i < A.ram.size() && shown < 16; i++) {
@@ -191,6 +242,14 @@ static void report(const Opts& o, const Snapshot& A, const Snapshot& B, long fra
         for (int r = 0; r < 17; r++)
             if (r != 15 && A.regs[c][r] != B.regs[c][r])
                 printf("  %s %s: %08x / %08x\n", c ? "ARM7" : "ARM9", name[r], A.regs[c][r], B.regs[c][r]);
+    for (int b = 0; b < 9; b++) {
+        size_t n = 0, first = 0;
+        for (size_t i = 0; i < A.vram[b].size() && i < B.vram[b].size(); i++)
+            if (A.vram[b][i] != B.vram[b][i] && !n++) first = i;
+        if (n)
+            printf("  VRAM bank %c: %zu bytes differ, the first at %05zx: %02x/%02x (A/B)\n", 'A' + b, n, first,
+                   A.vram[b][first], B.vram[b][first]);
+    }
     size_t px = 0;
     for (size_t i = 0; i < A.screens.size(); i++) px += A.screens[i] != B.screens[i];
     printf("  %zu of %zu pixels differ\n", px, A.screens.size());
@@ -208,6 +267,8 @@ int main(int argc, char** argv) {
         else if (s == "--fresh-save") o.fresh = true;
         else if (s == "--regs") o.regs = true;
         else if (s == "--timing") o.timing = true;
+        else if (s == "--vram") o.vram = true;
+        else if (s == "--audio") o.audio = true;
         else if (s == "--region" && i + 1 < argc) {
             std::string r = argv[++i];
             size_t c = r.find(':');
@@ -229,18 +290,20 @@ int main(int argc, char** argv) {
         } else if (s[0] != '-') o.rom = s;
         else {
             fprintf(stderr, "usage: bananads-difftest [--frames N] [--region ADDR:LEN] [--every] [--from N] "
-                            "[--input SPEC] [--fresh-save] [--regs] [--timing] [--a K=V]... [--b K=V]... rom.nds\n");
+                            "[--input SPEC] [--fresh-save] [--regs] [--timing] [--vram] [--audio] [--a K=V]... "
+                            "[--b K=V]... rom.nds\n");
             return 2;
         }
     }
     if (o.rom.empty() || o.frames <= 0) return 2;
     g_log_level = 2;  // warnings and errors only: the report is the output
 
-    std::vector<uint64_t> ha, hb;
+    std::vector<Hash> ha, hb;
     run(o, o.a, o.frames, &ha, nullptr, nullptr);
     long f = run(o, o.b, o.frames, &hb, o.every ? &ha : nullptr, nullptr);
     // With --every, run B stops at the first frame that differs (f < frames, or the last frame itself).
-    bool differ = o.every ? hb.back() != ha[hb.size() - 1] : hb.back() != ha.back();
+    const Hash& ra = o.every ? ha[hb.size() - 1] : ha.back();
+    bool differ = hb.back() != ra;
     if (o.dump_len) {
         Opts d = o;
         d.addr = o.dump_addr;
@@ -252,12 +315,13 @@ int main(int argc, char** argv) {
         printf("\n");
     }
     if (!differ) {
-        printf("SAME after %ld frames (%s)\n", o.frames, o.len ? "region" : "all of main RAM");
+        printf("SAME after %ld frames (%s%s%s%s%s)\n", o.frames, o.len ? "region" : "all of main RAM",
+               o.regs ? ", regs" : "", o.timing ? ", timing" : "", o.vram ? ", vram" : "", o.audio ? ", audio" : "");
         return 0;
     }
     Snapshot A, B;
     run(o, o.a, f, nullptr, nullptr, &A);
     run(o, o.b, f, nullptr, nullptr, &B);
-    report(o, A, B, f);
+    report(o, A, B, f, differing(ra, hb.back()));
     return 1;
 }
