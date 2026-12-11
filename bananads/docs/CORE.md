@@ -8,6 +8,7 @@ makes moving to a newer commit cheap.
 | Pinned | Date | Why |
 |---|---|---|
 | `906e9ebb27da8c6a715cd7abab4abfe8a8d29427` | 2026-08-24 | the newest master when BananaDS began (2026-10-11) |
+| `068ef39083b4983819ee4ee25c748ff4be59f049` | 2026-12-10 | upstream master, `patches/melonds` rebased onto it (BananaLinux #270; 0085 adapted to upstream's `7d8dea42`) |
 
 ## Moving to a newer commit
 

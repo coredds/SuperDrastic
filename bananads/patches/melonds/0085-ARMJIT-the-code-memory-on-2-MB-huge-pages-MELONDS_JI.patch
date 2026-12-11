@@ -13,6 +13,12 @@ side). Decided as the first JIT starts, with no slice in use. The JIT's first re
 <addr>, 32768 kB, N kB on huge pages" (from /proc/self/smaps). Nothing in the emulation changes;
 MELONDS_JIT_HUGEPAGE=0 is the old layout. (Session 1's jit patch 0021, never merged into BananaDS; renumbered
 0085 for session 3, unchanged.)
+
+Rebased onto melonDS 068ef390 (BananaLinux #270), adapted: upstream's 7d8dea42 removed the APPLE_AARCH64 macro
+(every macOS build now allocates its code memory dynamically, x86-64 too). The MELONDS_JIT_HUGEPAGE switch in
+Init is now guarded by !defined(__APPLE__), as the static code memory it aligns is, where it said
+!defined(APPLE_AARCH64): with the macro gone that test is always true, and on x86-64 macOS it would name
+HugeCodeMem, which isn't declared there. Linux, the handheld's case, is unchanged.
 ---
  src/ARMJIT_A64/ARMJIT_Compiler.cpp | 11 +++++++
  src/ARMJIT_A64/ARMJIT_Compiler.h   |  1 +
@@ -55,7 +61,7 @@ index d5d746a..072b4e3 100644
      void* ReadBanked, *WriteBanked;
  
 diff --git a/src/ARMJIT_Global.cpp b/src/ARMJIT_Global.cpp
-index e4aa42f..07953d4 100644
+index 44766a7..08d4e91 100644
 --- a/src/ARMJIT_Global.cpp
 +++ b/src/ARMJIT_Global.cpp
 @@ -10,6 +10,8 @@
@@ -67,7 +73,7 @@ index e4aa42f..07953d4 100644
  
  #include <mutex>
  
-@@ -30,16 +32,51 @@ static constexpr size_t NumCodeMemSlices = 4;
+@@ -26,16 +28,51 @@ static constexpr size_t NumCodeMemSlices = 4;
  static constexpr size_t CodeMemoryAlignedSize = NumCodeMemSlices * CodeMemorySliceSize;
  
  // I haven't heard of pages larger than 16 KB
@@ -121,11 +127,11 @@ index e4aa42f..07953d4 100644
  int RefCounter = 0;
  
  void* AllocateCodeMem()
-@@ -99,6 +136,12 @@ void Init()
+@@ -95,6 +132,12 @@ void Init()
      RefCounter++;
      if (RefCounter == 1)
      {
-+        #if !defined(_WIN32) && !defined(APPLE_AARCH64) && !defined(__NetBSD__) && !defined(__OpenBSD__)
++        #if !defined(_WIN32) && !defined(__APPLE__) && !defined(__NetBSD__) && !defined(__OpenBSD__)
 +        {
 +            const char* v = getenv("MELONDS_JIT_HUGEPAGE");
 +            HugeCodeMem = !v || atoi(v);
@@ -134,8 +140,8 @@ index e4aa42f..07953d4 100644
          #ifdef _WIN32
              DWORD dummy;
              VirtualProtect(GetAlignedCodeMemoryStart(), CodeMemoryAlignedSize, PAGE_EXECUTE_READWRITE, &dummy);
-@@ -106,6 +149,10 @@ void Init()
-             // Apple aarch64 always uses dynamic allocation
+@@ -102,6 +145,10 @@ void Init()
+             // these platforms always use dynamic allocation
          #else
              mprotect(GetAlignedCodeMemoryStart(), CodeMemoryAlignedSize, PROT_EXEC | PROT_READ | PROT_WRITE);
 +            #ifdef MADV_HUGEPAGE

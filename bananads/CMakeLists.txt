@@ -22,7 +22,7 @@ set(BANANADS_MELONDS_DIR "" CACHE PATH "A melonDS checkout to build against inst
 set(BANANADS_JIT "melonds" CACHE STRING "The CPU recompiler on aarch64: melonds (melonDS's) or banana (BananaJIT, docs/JIT.md)")
 
 # The core. The commit is pinned: a new one is a reviewed change (docs/CORE.md says how to move it).
-set(BANANADS_MELONDS_COMMIT 906e9ebb27da8c6a715cd7abab4abfe8a8d29427)
+set(BANANADS_MELONDS_COMMIT 068ef39083b4983819ee4ee25c748ff4be59f049)
 
 # The handhelds' CPU: the RG DS and RG DS Plus have Cortex-A55s (in order, ARMv8.2). Tuning for it schedules
 # instructions for its pipeline and allows its v8.2 instructions; behaviour is the same. Empty for generic ARMv8.

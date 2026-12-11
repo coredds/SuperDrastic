@@ -133,10 +133,10 @@ index 4dc24e6..b271d40 100644
      void* ReadBanked, *WriteBanked;
  
 diff --git a/src/ARMJIT_Global.cpp b/src/ARMJIT_Global.cpp
-index 07953d4..e9527e8 100644
+index 08d4e91..36ec3bd 100644
 --- a/src/ARMJIT_Global.cpp
 +++ b/src/ARMJIT_Global.cpp
-@@ -38,6 +38,7 @@ static constexpr size_t HugePageSize = 2*1024*1024;
+@@ -34,6 +34,7 @@ static constexpr size_t HugePageSize = 2*1024*1024;
  u8 CodeMemory[CodeMemoryAlignedSize + HugePageSize];
  
  u32 AvailableCodeMemSlices = (1 << NumCodeMemSlices) - 1;
@@ -144,7 +144,7 @@ index 07953d4..e9527e8 100644
  
  // MELONDS_JIT_HUGEPAGE (default 1; jit.hugepages): the code memory aligned to 2 MB and madvise(MADV_HUGEPAGE)'d
  // before anything touches it, so the kernel (THP "madvise" mode, as BananaLinux's) maps it with 2 MB pages: the
-@@ -79,15 +80,18 @@ size_t HugePageBytes(const void* start, size_t size)
+@@ -75,15 +76,18 @@ size_t HugePageBytes(const void* start, size_t size)
  
  int RefCounter = 0;
  
@@ -154,7 +154,7 @@ index 07953d4..e9527e8 100644
      std::lock_guard guard(globalMutex);
 +    if (fresh) *fresh = true;  // (a new mapping is zero)
  
- #if !defined(APPLE_AARCH64) && !defined(__NetBSD__) && !defined(__OpenBSD__)
+ #if !defined(__APPLE__) && !defined(__NetBSD__) && !defined(__OpenBSD__)
      if (AvailableCodeMemSlices)
      {
          int slice = __builtin_ctz(AvailableCodeMemSlices);
