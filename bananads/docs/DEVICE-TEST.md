@@ -7,6 +7,66 @@ This kit tests BananaDS on an RG DS or RG DS Plus running ROCKNIX(DS). It checks
 BananaDS has no handheld display path yet (milestone D). So the main test is **headless**: no picture, no sound,
 frames as fast as the CPUs go. A desktop-window test under ROCKNIX's sway is optional, at the end.
 
+## Building
+
+For BananaOS on the RG DS and RG DS Plus, the build the image ships is made on a PC and run from the handheld's
+scratch folder, beside the shipped `/usr/bin/bananads`. On Ubuntu 24.04 (WSL's will do; keep the build folders in
+its own filesystem, not on `/mnt/c` or `/mnt/d`):
+
+```sh
+sudo apt-get install -y cmake ninja-build qemu-user qemu-user-static clang lld llvm g++-aarch64-linux-gnu
+# arm64 packages beside the PC's: the existing sources restricted to amd64, ports.ubuntu.com for arm64
+sudo sed -i '/^Types: deb/a Architectures: amd64' /etc/apt/sources.list.d/ubuntu.sources
+printf 'Types: deb\nURIs: http://ports.ubuntu.com/ubuntu-ports/\nSuites: noble noble-updates noble-security\nComponents: main universe restricted multiverse\nArchitectures: arm64\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' |
+  sudo tee /etc/apt/sources.list.d/ubuntu-ports-arm64.sources
+sudo dpkg --add-architecture arm64 && sudo apt-get update
+sudo apt-get install -y libdrm-dev:arm64 libasound2-dev:arm64 zlib1g-dev:arm64
+# the image's compiler, Bootlin's GCC 14.3 (BananaLinux's Buildroot uses it; the PGO profiles in pgo/ are its)
+mkdir -p ~/toolchains && cd ~/toolchains
+curl -fsSLO https://toolchains.bootlin.com/downloads/releases/toolchains/aarch64/tarballs/aarch64--glibc--stable-2025.08-1.tar.xz
+echo "dfb47eee874eef9e8a7fc042eee4e0a183f444b6bcde6a82fef8f009918389c9  aarch64--glibc--stable-2025.08-1.tar.xz" | sha256sum -c -
+tar -xf aarch64--glibc--stable-2025.08-1.tar.xz
+```
+
+Then, from the SuperDrastic checkout, with a BananaLinux checkout beside it for its patches to BananaDS:
+
+```sh
+export BANANADS_BOOTLIN=~/toolchains/aarch64--glibc--stable-2025.08-1
+sh bananads/tools/build-device.sh --bananalinux ../BananaLinux ~/bd-ship     # ~1 min on 12 threads
+BANANADS_SSH_KEY=~/.ssh/<key> sh bananads/tools/deploy-device.sh ~/bd-ship root@<handheld>
+```
+
+- `build-device.sh` copies the working tree to `<outdir>/src`, applies BananaLinux's patches there, builds with
+  `bananads.mk`'s options and Buildroot's flags, and leaves `bananads` and `bananads-difftest`, stripped, in
+  `<outdir>` (the log in `<outdir>/build.log`). `--melonds <dir>` builds against a melonDS tree of your own.
+  Without `BANANADS_BOOTLIN` it uses Ubuntu's GCC 13, which can't read the PGO profiles: that build ran 5-7%
+  slower than the shipped one (`docs/superpowers/results/2026-12-baseline.md`), so don't compare speed with it.
+- Bootlin's sysroot has no libdrm or alsa-lib (Buildroot builds its own into its copy). The first build with
+  `BANANADS_BOOTLIN` copies the arm64 packages' headers, libraries and `.pc` files (installed above) into
+  `$BANANADS_BOOTLIN/aarch64-buildroot-linux-gnu/sysroot/usr` itself; later builds find them there. Nothing to do
+  by hand; a fresh unpack of the toolchain gets them again at its first build.
+- `deploy-device.sh` puts both in `/data/.research/bin/` on the handheld and prints `bananads --version`.
+
+On the handheld, everything a run writes stays in `/data/.research` (the player's saves, states, settings and logs
+are never read or written) and the CPU goes back to the menu's clocks at the end. A headless run isn't input, so
+bananad's idle sleep would put the handheld to sleep in the middle of it (ssh drops): bananad skips the sleep while
+`/run/banana/awake.pid` holds a live pid, so a script writes its own there when there is none (never over another's,
+and the one file written outside `/data/.research` and `/tmp`) and removes it at the end:
+
+```sh
+R=/data/.research
+[ -e /run/banana/awake.pid ] || { echo $$ > /run/banana/awake.pid; AWAKE=1; }
+trap 'banana-perf ui; [ -n "${AWAKE:-}" ] && rm -f /run/banana/awake.pid' EXIT
+trap 'exit 130' INT TERM HUP
+banana-perf superdrastic
+BANANADS_DATA=$R/d $R/bin/bananads --config $R/d/none.conf --frontend headless --set save.dir=$R/saves \
+  --set state.dir=$R/states --set resume.on_start=off --set resume.on_quit=off --set wifi.dns=off \
+  --set render.renderer=gengis --set render.scale=2 --set log.file=$R/out/<name>.log \
+  --set headless.frames=1800 --set headless.measure_from=600 --set headless.ram_hash=$R/out/<name>.hash <rom.nds>
+```
+
+(`$R/d/none.conf` is an empty file; BananaDS opens plain `.nds` only: `unzip -p <zip> '*.nds' > $R/roms/<x>.nds`.)
+
 ## What's in the kit
 
 | | |
