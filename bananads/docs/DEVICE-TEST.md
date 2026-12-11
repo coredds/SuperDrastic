@@ -68,6 +68,10 @@ BANANADS_DATA=$R/d $R/bin/bananads --config $R/d/none.conf --frontend headless -
 ```
 
 (`$R/d/none.conf` is an empty file; BananaDS opens plain `.nds` only: `unzip -p <zip> '*.nds' > $R/roms/<x>.nds`.)
+Two runs' `ram_hash` files compare with `sh tools/ramhash-cmp.sh A B` (the first frame that differs; exit 0 the same)
+or `cmp`, never with awk's `a[$1] != $2`: a hash like `5e49545539184363` is a number to awk, infinite, and busybox awk
+calls two infinities different (identical runs "parted" at such frames; `docs/superpowers/results/2026-12-repeat.md`).
+Add `--set rtc.fixed=2026-01-01T12:00:00` to runs that are compared: the DS clock otherwise starts at the current time.
 
 ## What's in the kit
 

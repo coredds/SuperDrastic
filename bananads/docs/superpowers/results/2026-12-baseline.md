@@ -58,6 +58,13 @@ done
 `ram_hash` compared with `awk 'NR==FNR { a[$1] = $2; next } a[$1] != $2 { print $1; exit }' A B` (the first frame
 whose main RAM differs; nothing printed: the same all 1800 frames).
 
+**Correction (Task 4, `2026-12-repeat.md`):** that comparison was wrong, not the runs. busybox awk compares the two
+hashes as numbers when both look like one, and a hash such as `5e49545539184363` reads as infinite, which busybox awk
+calls unequal to itself. The frames "where runs part" below (Platinum 279, Black 2 385, TWEWY 940, Super Mario 64 DS
+707) are each game's first frame with such a hash; their hashes are the same in every run. Compared as text
+(`tools/ramhash-cmp.sh`), all 36 pairs of each game's nine files (three binaries, three runs), and of the rerun's,
+are the same all 1800 frames: the three builds' main RAM is identical, frame for frame, in all six games.
+
 ## Results
 
 The first session, all six games. fps, frames 600-1800; "first diff" is the first frame where main RAM differs.
