@@ -55,6 +55,8 @@ and the one file written outside `/data/.research` and `/tmp`) and removes it at
 
 ```sh
 R=/data/.research
+# first: the player's game running means no run at all, and the clocks and awake.pid left as they are
+pidof bananads drastic >/dev/null && { echo "an emulator is running" >&2; exit 1; }
 [ -e /run/banana/awake.pid ] || { echo $$ > /run/banana/awake.pid; AWAKE=1; }
 trap 'banana-perf ui; [ -n "${AWAKE:-}" ] && rm -f /run/banana/awake.pid' EXIT
 trap 'exit 130' INT TERM HUP

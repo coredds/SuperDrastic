@@ -8,6 +8,7 @@
 # included: bananad's idle sleep counts only input (headless runs aren't), and skips while /run/banana/awake.pid
 # holds a live pid (BananaLinux's bananad.c), so the script writes its own pid there when the file isn't there yet
 # (never over another's), the one write allowed outside /data/.research and /tmp, and takes it away on exit:
+#   pidof bananads drastic >/dev/null && exit 1   # (first: the player's game running, nothing touched)
 #   [ -e /run/banana/awake.pid ] || { echo $$ > /run/banana/awake.pid; AWAKE=1; }
 #   trap 'banana-perf ui; [ -n "${AWAKE:-}" ] && rm -f /run/banana/awake.pid' EXIT
 #   trap 'exit 130' INT TERM HUP
