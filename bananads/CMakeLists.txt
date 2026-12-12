@@ -352,6 +352,13 @@ target_include_directories(bananads-menu-mic-test PRIVATE src)
 target_link_libraries(bananads-menu-mic-test PRIVATE pthread m)
 add_test(NAME menu-mic COMMAND bananads-menu-mic-test)
 
+# The Save and Load pages delete a save state: X, then A (tests/menu_delete_test.c, BananaLinux #281).
+add_executable(bananads-menu-delete-test tests/menu_delete_test.c src/lang.c)
+target_include_directories(bananads-menu-delete-test PRIVATE src)
+target_link_libraries(bananads-menu-delete-test PRIVATE pthread m)
+add_test(NAME menu-delete COMMAND bananads-menu-delete-test)
+set_tests_properties(menu-delete PROPERTIES SKIP_RETURN_CODE 77)
+
 # The in-game menu draws a Korean (or Chinese, Japanese) game name from the CJK pixel font with no language picked
 # (tests/menu_cjk_test.c, BananaLinux #349). Fonts: $BANANA_RNDS_FONTS (BananaLinux's ui/assets/rnds/fonts); 77 without.
 add_executable(bananads-menu-cjk-test tests/menu_cjk_test.c src/lang.c)

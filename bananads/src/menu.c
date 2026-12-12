@@ -12,9 +12,11 @@
 // Saves and loads are BananaDS's savestates (slots 1-8), their pictures the .pic BananaDS writes beside each one. A
 // load first keeps the current game in slot 9, so a wrong slot never costs progress ("Undo last load", Y on the Load
 // page). A slot's picture shows both screens, top over bottom (a .pic with the top one alone: that one, one screen
-// wide).
+// wide). X on a used slot of either page (or its pill in the footer) deletes the save and its picture, after a question
+// (BananaLinux #281: before, a slot could only be written over); the undo slot isn't one of the eight, so it stays.
 #define _GNU_SOURCE
 #include <dirent.h>
+#include <errno.h>
 #include <glob.h>
 #include <math.h>
 #include <pthread.h>
@@ -551,8 +553,9 @@ static int snd_on = 1;
 static void play(int id) { if (snd_on && snd_ok[id] && H.sound_play) H.sound_play(H.ctx, id); }
 
 /* ---------- state ---------- */
-enum { SC_MAIN, SC_SAVE, SC_LOAD, SC_SET, SC_QUIT, SC_OVERWRITE, SC_BUSY, SC_MIC, SC_RESTART, SC_CHEAT, SC_QUIT_NOSAVE, SC_KEYS };
+enum { SC_MAIN, SC_SAVE, SC_LOAD, SC_SET, SC_QUIT, SC_OVERWRITE, SC_BUSY, SC_MIC, SC_RESTART, SC_CHEAT, SC_QUIT_NOSAVE, SC_KEYS, SC_DELETE };
 static int enabled = -1, inited, open_, scr, sel_main, sel_slot, sel_set, dirty_top, dirty_bot;
+static int del_from;                              /* SC_DELETE: the page it was asked from (SC_SAVE or SC_LOAD) */
 #define MAIN_BRI 6                                /* sel_main: the main page's Brightness row, under the tiles */
 static int main_col;                              /* the tiles' column the d-pad came down from (back up to it) */
 static char busy_msg[96];
@@ -711,7 +714,7 @@ static void draw_top(void) {
     int x0 = S(24), y0 = S(48), x1 = c->w - S(24), y1 = c->h - S(22);
     dotbox(c, x0, y0, x1, y1, S(16), S(3) < 2 ? 2 : S(3), C_LIGHT, C_TEAL, C_TEALDOT);
     int L = S(52);
-    if (scr == SC_SAVE || scr == SC_LOAD || (scr == SC_OVERWRITE)) {
+    if (scr == SC_SAVE || scr == SC_LOAD || (scr == SC_OVERWRITE) || scr == SC_DELETE) {
         /* the slot's two screens, top over bottom, on the left; its number, date and what A does beside them */
         slot *s = &SL[sel_slot];
         int ph_ = S(348), pw_ = ph_ * 2 / 3, px = x0 + S(30), py = (y0 + y1 - ph_) / 2;
@@ -731,11 +734,13 @@ static void draw_top(void) {
         text(c, &F_MED, t, ix, iy, S(28), C_LIGHT, iw, 0); iy += S(40);
         if (s->used) { char w[48]; when_text(s->mt, w, sizeof w); text(c, &F_REG, w, ix, iy, S(18), C_TEALTXT, iw, 0); iy += S(30); }
         fill(c, ix, iy, x1 - S(28), iy + S(2), C_TEALLN, 1.0f); iy += S(16);
-        const char *hint = scr == SC_LOAD ? (s->used ? "A: load this save. You can undo it after." : "Nothing saved here yet")
-                                          : (s->used ? "A: save here (replaces this save)" : "A: save here");
+        int page = scr == SC_DELETE ? del_from : scr;
+        const char *hint = page == SC_LOAD ? (s->used ? "A: load this save. You can undo it after." : "Nothing saved here yet")
+                                           : (s->used ? "A: save here (replaces this save)" : "A: save here");
         char l1[200], l2[200]; int n = wrap2(&F_REG, hint, S(17), iw, l1, l2, sizeof l1, 1);
         text(c, &F_REG, l1, ix, iy, S(17), C_TEALTXT, iw, 0);
         if (n > 1) text(c, &F_REG, l2, ix, iy + S(24), S(17), C_TEALTXT, iw, 0);
+        if (s->used) text(c, &F_REG, "X: delete this save", ix, iy + S(n > 1 ? 58 : 34), S(17), C_TEALTXT, iw, 0);
     } else {
         /* PAUSED pill, the game, its genre */
         int cw = x1 - L - S(28);
@@ -813,7 +818,7 @@ static void draw_top(void) {
 
 /* ---------- bottom panel ---------- */
 typedef struct { int x0, y0, x1, y1; } rect;
-static rect R_TILE[6], R_SLOT[NSLOT], R_ROW[8], R_BAR[8], R_FOOT_L, R_FOOT_R, R_HEAD_B, R_DLG_B, R_DLG_A, R_DLG_X, R_UNDO, R_MBRI, R_MBRI_BAR, R_KEYS;
+static rect R_TILE[6], R_SLOT[NSLOT], R_ROW[8], R_BAR[8], R_FOOT_L, R_FOOT_R, R_HEAD_B, R_DLG_B, R_DLG_A, R_DLG_X, R_UNDO, R_MBRI, R_MBRI_BAR, R_KEYS, R_DEL;
 static int in_rect(rect r, int x, int y) { return x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1; }
 
 static void keycap(canvas *c, int x, int y, int sz, const char *k) {   /* the theme's light square with a button letter */
@@ -898,7 +903,7 @@ static void draw_bottom(void) {
     canvas *c = &CV[1];
     dots(c, 0, 0, c->w, c->h, C_BG, C_DOT);
     int gx0 = S(20), gx1 = c->w - S(20), gy0 = S(58), gy1 = S(404), bw = S(3) < 2 ? 2 : S(3);
-    int s = scr == SC_OVERWRITE ? SC_SAVE : (scr == SC_QUIT || scr == SC_RESTART || scr == SC_QUIT_NOSAVE) ? SC_MAIN : scr;
+    int s = scr == SC_OVERWRITE ? SC_SAVE : scr == SC_DELETE ? del_from : (scr == SC_QUIT || scr == SC_RESTART || scr == SC_QUIT_NOSAVE) ? SC_MAIN : scr;
     if (scr == SC_BUSY) {
         draw_header(c, "Please wait", "", 0);
         int w = S(420), h = S(150), x0 = (c->w - w) / 2, y0 = S(150);
@@ -1114,7 +1119,20 @@ static void draw_bottom(void) {
         if (keys) R_KEYS = pill(c, R_FOOT_R.x0 - S(12), fy, 1, "X", "Hotkeys", C_GREY, C_LIGHT, C_PILLBG);
         if (*mid) text(c, &F_REG, mid, keys ? (R_FOOT_L.x1 + R_KEYS.x0) / 2.0f : c->w / 2.0f, fy + S(11), S(15), C_GREY, 0, 1);
     }
-    if (scr == SC_OVERWRITE) {
+    /* a used slot: X deletes it, in the red of the other pills that lose something; left out where a translation
+     * leaves it no room (X still works, the top panel names it) */
+    R_DEL = (rect){ 0, 0, 0, 0 };
+    if ((s == SC_SAVE || s == SC_LOAD) && SL[sel_slot].used) {
+        int right = (R_UNDO.x1 ? R_UNDO.x0 : R_FOOT_R.x0) - S(12);
+        int w = S(10) + S(24) + S(10) + (int)text_w(&F_MED, "Delete", S(18), 99) + S(10) + S(4);   /* (pill's width) */
+        if (right - w >= R_FOOT_L.x1 + S(12)) R_DEL = pill(c, right, fy, 1, "X", "Delete", C_REDDIM, C_REDL, C_DARK);
+    }
+    if (scr == SC_DELETE) {
+        char t[64]; snprintf(t, sizeof t, "Delete slot %d?", sel_slot + 1);
+        char w[48]; when_text(SL[sel_slot].mt, w, sizeof w);
+        char b[160]; snprintf(b, sizeof b, "The save from %s will be deleted. This can't be undone.", w);
+        dialog(c, t, b, "Keep", "Delete", 1);
+    } else if (scr == SC_OVERWRITE) {
         char t[64]; snprintf(t, sizeof t, "Replace slot %d?", sel_slot + 1);
         char w[48]; when_text(SL[sel_slot].mt, w, sizeof w);
         char b[160]; snprintf(b, sizeof b, "The save from %s will be replaced by this one.", w);
@@ -1172,6 +1190,24 @@ static void do_load(int n) {
     if (!ok) mlog("[menu] %s couldn't be loaded\n", n < 0 ? "the undo slot" : "the slot");
     play(SND_SELECT); close_menu();
 }
+/* X on a Save / Load slot: asked first; an empty one has nothing to delete */
+static void delete_ask(void) {
+    if (!SL[sel_slot].used) { play(SND_BACK); return; }
+    del_from = scr; scr = SC_DELETE; play(SND_SELECT); dirty_bot = 1;
+}
+static void do_delete(int n) {
+    char p[700], pp[760]; slot_path(n, p, sizeof p); snprintf(pp, sizeof pp, "%s.pic", p);
+    if (unlink(p) && errno != ENOENT) mlog("[menu] slot %d couldn't be deleted: %s\n", n + 1, strerror(errno));
+    else {
+        if (unlink(pp) && errno != ENOENT) mlog("[menu] slot %d's picture couldn't be deleted: %s\n", n + 1, strerror(errno));
+        mlog("[menu] slot %d deleted\n", n + 1);
+    }
+    scan_slots(1);
+    /* the page opens on the last slot used: not on one that is empty now, the newest left instead (the undo slot is
+     * none of the eight, so "Undo last load" is as it was) */
+    if (last_slot == n && !SL[n].used) last_slot = -1;
+    play(SND_SELECT); scr = del_from; dirty_top = dirty_bot = 1;
+}
 static void back(void);
 static void activate(void) {
     switch (scr) {
@@ -1220,6 +1256,7 @@ static void activate(void) {
         play(SND_SELECT); close_menu(); H.quit_nosave(H.ctx);
         break;
     case SC_KEYS: play(SND_BACK); scr = SC_MAIN; dirty_bot = 1; break;
+    case SC_DELETE: do_delete(sel_slot); break;
     }
 }
 static void keys_open(void) { if (!H.hotkey) return; make_keys(); scr = SC_KEYS; play(SND_SELECT); dirty_bot = 1; }
@@ -1232,6 +1269,7 @@ static void back(void) {
     switch (scr) {
     case SC_MAIN: close_menu(); break;
     case SC_OVERWRITE: scr = SC_SAVE; dirty_bot = 1; break;
+    case SC_DELETE: scr = del_from; dirty_bot = 1; break;
     case SC_QUIT: case SC_RESTART: scr = SC_MAIN; dirty_bot = 1; break;
     case SC_QUIT_NOSAVE: scr = SC_QUIT; dirty_bot = 1; break;
     case SC_MIC: case SC_CHEAT: scr = SC_SET; dirty_bot = 1; break;
@@ -1277,7 +1315,7 @@ static void nav(int dx, int dy) {
     if (moved) { play(SND_MOVE); dirty_bot = 1; }
 }
 static void tap(int px, int py) {               /* a touch-down on the bottom panel, in panel pixels */
-    if (scr == SC_OVERWRITE || scr == SC_QUIT || scr == SC_RESTART || scr == SC_QUIT_NOSAVE) {
+    if (scr == SC_OVERWRITE || scr == SC_QUIT || scr == SC_RESTART || scr == SC_QUIT_NOSAVE || scr == SC_DELETE) {
         if (in_rect(R_DLG_A, px, py)) activate(); else if (in_rect(R_DLG_B, px, py)) back();
         else if (scr == SC_QUIT && in_rect(R_DLG_X, px, py)) quit_nosave_ask();
         return;
@@ -1286,6 +1324,7 @@ static void tap(int px, int py) {               /* a touch-down on the bottom pa
     if (in_rect(R_HEAD_B, px, py) || in_rect(R_FOOT_L, px, py)) { back(); return; }
     if (in_rect(R_FOOT_R, px, py)) { activate(); return; }
     if (scr == SC_LOAD && undo_ok && in_rect(R_UNDO, px, py)) { do_load(-1); return; }
+    if ((scr == SC_SAVE || scr == SC_LOAD) && in_rect(R_DEL, px, py)) { delete_ask(); return; }
     if (scr == SC_MAIN) {
         for (int i = 0; i < 6; i++) if (in_rect(R_TILE[i], px, py)) { sel_main = i; dirty_bot = 1; activate(); return; }
         if (in_rect(R_KEYS, px, py)) { keys_open(); return; }
@@ -1335,6 +1374,7 @@ static void handle(const bmenu_ev *e) {
     else if (b == BM_Y && scr == SC_LOAD && undo_ok) do_load(-1);
     else if (b == BM_X && scr == SC_QUIT) quit_nosave_ask();
     else if (b == BM_X && scr == SC_MAIN) keys_open();
+    else if (b == BM_X && (scr == SC_SAVE || scr == SC_LOAD)) delete_ask();
     else if (b == BM_UP) dir_press(0, -1); else if (b == BM_DOWN) dir_press(0, 1);
     else if (b == BM_LEFT) dir_press(-1, 0); else if (b == BM_RIGHT) dir_press(1, 0);
     else if (b == BM_L && scr == SC_SET) adjust(-1); else if (b == BM_R && scr == SC_SET) adjust(1);
