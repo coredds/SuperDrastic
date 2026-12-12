@@ -204,9 +204,10 @@ timings and a data word must be the same. Cases: conditional ALU instructions, l
 passing and failing, compiled one way and run the other (a followed branch's other way); ARM7 multiplies with
 operands of each width; Thumb MUL on both CPUs; in the ARM9's ITCM and main RAM and the ARM7's main RAM and WRAM.
 `bananads-jitcycles [--frames N] [--set K=V]... [--show N] rom.nds` prints `group G (...) mismatches X / N` and
-`mismatches X / N`, exit 0 when X is 0. Its groups are melonDS #2813's other three fixes (patches 0451-0453) and one
-#2813 left. ctest runs both checks on the stress ROM (under qemu-aarch64 when cross-compiled; skipped without it or
-the ROM).
+`mismatches X / N`, exit 0 when X is 0. Before patches 0451-0454 (melonDS #2813's other three fixes, and one #2813
+left: a failed condition charged nothing for a regular instruction) it found 329 of 732 on Platinum, Spirit Tracks,
+Black 2, Mario Kart DS and the stress ROM; with them, 0. ctest runs both checks on the stress ROM (under qemu-aarch64
+when cross-compiled; skipped without it or the ROM).
 
 ## Where JIT work can make BananaDS faster (for milestone B)
 

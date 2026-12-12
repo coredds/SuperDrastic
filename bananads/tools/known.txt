@@ -3,16 +3,7 @@
 # - KNOWN only when the line's off side repeats (its second run gives the same file).
 # - With =<part>: the line's run must also be <part>'s off side byte for byte (the group differs by that part alone).
 # - A listed line that is the same as the player's run is reported "known, now exact": take it out of here.
-# Never frame numbers: they move whenever the JIT's cycles do. Recorded from the full check of 2026-12-11 on melonDS
-# 068ef390 (docs/superpowers/results/2026-12-check.md).
-
-st loopcode             # patch 0385: LOOPREGS stores a loop's RegionCodeCycles once at its entry (regs, timing, RAM, sound)
-st inval16              # patch 0016: a write drops only the compiled blocks in its 16 bytes (regs and timing, one frame)
-st jit_no =loopcode     # every MELONDS_JIT_NO* at once turns LOOPREGS off: 0385's run
-st jit_old =loopcode    # the code before 0007 has no LOOPREGS: 0385's run
-twewy loopcode          # patch 0385 (registers, a few frames)
-twewy jit_no =loopcode
-twewy jit_old =loopcode
-plat lazyflags          # patch 0007's LAZYFLAGS: the guest's flags kept in the host's NZCV (registers, one frame)
-plat jit_no =lazyflags  # MELONDS_JIT_NOLAZYFLAGS is in the group: 0007 LAZYFLAGS's run
-plat jit_old =lazyflags # the code before 0007 has no LAZYFLAGS
+# Never frame numbers: they move whenever the JIT's cycles do.
+# None now: the ten recorded from the full check of 2026-12-11 on melonDS 068ef390 (st/twewy loopcode, st inval16,
+# plat lazyflags and their jit_no/jit_old lines; docs/superpowers/results/2026-12-check.md) were all "known, now
+# exact" after melonDS #2813's fixes (patches 0450-0454), in the full check of 2026-12-12.

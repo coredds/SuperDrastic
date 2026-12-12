@@ -1,0 +1,92 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: David Duarte <david.duarte@outlook.com>
+Date: Sat, 12 Dec 2026 00:19:34 -0300
+Subject: [PATCH] ARMJIT_A64: a condition-failed instruction with regular
+ cycles charges them
+
+ARMv5/ARMv4::Execute charge AddCycles_C for an ARM instruction whose condition fails. The JIT added a
+conditional instruction's code cycles (Comp_AddCycles_C) with an ADD on the way it passed, and CompileBlock gives
+the failed way cycles of its own (Comp_AddCycles_C(true)) only when the instruction's are irregular: a
+conditional MOV, ADD, CMP, MRS... whose condition failed charged nothing. melonDS's x64 backend does the same;
+melonDS #2813's fixes (patches 0450-0453) leave it. bananads-jitcycles (SuperDrastic bananads/tools/jitcycles.cpp)
+showed it after them: MOVEQ/ADDEQ/ADDSEQ failing, 1 cycle short in ITCM and the ARM7's WRAM, 2 in the ARM7's main
+RAM, 18 in the ARM9's.
+
+Comp_AddCycles_C(false) now adds them to the block's constant cycles for a conditional instruction too (they are
+its cost both ways) and says so (CyclesCBothWays); the failed way's Comp_AddCycles_C(true) is left out for such an
+instruction (one that also jumps through a register, MOVEQ pc: its failed way is emitted, without them). One ADD
+fewer on the way the condition passes, nothing more on the other. Checked with bananads-jitcycles: every case 0,
+MOVEQ pc among them, compiled one way and run the other, with FOLDEXIT on and off and with jit.codegen=old.
+---
+ src/ARMJIT_A64/ARMJIT_Compiler.cpp | 17 +++++++++++++----
+ src/ARMJIT_A64/ARMJIT_Compiler.h   |  3 +++
+ 2 files changed, 16 insertions(+), 4 deletions(-)
+
+diff --git a/src/ARMJIT_A64/ARMJIT_Compiler.cpp b/src/ARMJIT_A64/ARMJIT_Compiler.cpp
+index 9e65fdf..f4bc7d5 100644
+--- a/src/ARMJIT_A64/ARMJIT_Compiler.cpp
++++ b/src/ARMJIT_A64/ARMJIT_Compiler.cpp
+@@ -2189,6 +2189,7 @@ JitBlockEntry Compiler::CompileBlock(ARM* cpu, bool thumb, FetchedInstr instrs[]
+             else
+             {
+                 IrregularCycles = comp == NULL;
++                CyclesCBothWays = false;
+ 
+                 FixupBranch skipExecute;
+                 const u32 epochBefore = FlagsEpoch, flagsBefore = HostFlagsValid();
+@@ -2213,7 +2214,8 @@ JitBlockEntry Compiler::CompileBlock(ARM* cpu, bool thumb, FetchedInstr instrs[]
+                     Comp_FoldTakenExit();
+                     FoldActive = true;
+                     SetJumpTarget(skipExecute);
+-                    Comp_AddCycles_C(true);
++                    if (!CyclesCBothWays)
++                        Comp_AddCycles_C(true);
+                     Comp_BranchSpecialBehaviour(false);
+                 }
+                 else if (cond < 0xE)
+@@ -2228,7 +2230,8 @@ JitBlockEntry Compiler::CompileBlock(ARM* cpu, bool thumb, FetchedInstr instrs[]
+                         FixupBranch skipNop = B();
+                         SetJumpTarget(skipExecute);
+ 
+-                        Comp_AddCycles_C(true);
++                        if (!CyclesCBothWays)
++                            Comp_AddCycles_C(true);
+ 
+                         Comp_BranchSpecialBehaviour(false);
+                         if (condDyn)
+@@ -2373,10 +2376,16 @@ void Compiler::Comp_AddCycles_C(bool forceNonConstant)
+         NDS.ARM7MemTimings[CurInstr.CodeCycles][Thumb ? 1 : 3]
+         : ((R15 & 0x2) ? 0 : CurInstr.CodeCycles);
+ 
+-    if ((!Thumb && CurInstr.Cond() < 0xE) || forceNonConstant)
++    if (forceNonConstant)
+         ADD(RCycles, RCycles, cycles);
+     else
+-        ConstantCycles += cycles;   // (an unconditional instruction's: added with the block's others)
++    {
++        // with the block's others, a conditional instruction's too: they are its cost whether the condition
++        // passes or fails (an ADD on the way it passes left the failed way, which CompileBlock gives no cycles of
++        // its own when they are regular, charging nothing)
++        ConstantCycles += cycles;
++        CyclesCBothWays = true;
++    }
+ }
+ 
+ void Compiler::Comp_AddCycles_CI(u32 numI)
+diff --git a/src/ARMJIT_A64/ARMJIT_Compiler.h b/src/ARMJIT_A64/ARMJIT_Compiler.h
+index 79d8865..c5089fc 100644
+--- a/src/ARMJIT_A64/ARMJIT_Compiler.h
++++ b/src/ARMJIT_A64/ARMJIT_Compiler.h
+@@ -430,6 +430,9 @@ public:
+     bool CPSRDirty = false;
+ 
+     bool IrregularCycles = false;
++    // the instruction being compiled charged its code cycles both ways (Comp_AddCycles_C(false): a condition that
++    // fails costs the same, ARMv5/ARMv4::Execute's AddCycles_C), so the failed way doesn't charge them again
++    bool CyclesCBothWays = false;
+ 
+ #ifdef __SWITCH__
+     void* JitRWBase;
+-- 
+2.43.0
+
