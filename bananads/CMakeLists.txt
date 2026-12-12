@@ -362,3 +362,19 @@ set_tests_properties(difftest PROPERTIES SKIP_RETURN_CODE 77)
 # there is one (the handheld's: its numeric comparison had identical runs part, BananaLinux #270)
 add_test(NAME ramhash-cmp COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/ramhash_cmp_test.sh
     ${CMAKE_CURRENT_SOURCE_DIR}/tools/ramhash-cmp.sh)
+
+# melonDS's ARM64 JIT's register-jump functions against ARMv5/ARMv4::JumpTo on a game's state (tools/thunkcheck.cpp,
+# melonDS #2813, BananaLinux #270): the functions are that compiler's AArch64 code, so only with it
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64" AND BANANADS_JIT STREQUAL "melonds")
+    add_executable(bananads-thunkcheck tools/thunkcheck.cpp src/config.cpp src/emu.cpp src/prof.cpp src/platform.cpp src/mic.cpp src/wifi.cpp)
+    target_include_directories(bananads-thunkcheck PRIVATE src)
+    target_link_libraries(bananads-thunkcheck PRIVATE core bananads-net pthread ${CMAKE_DL_LIBS})
+    if(BANANADS_2D)
+        target_link_libraries(bananads-thunkcheck PRIVATE banana2d)
+    endif()
+    if(BANANADS_GENGIS)
+        target_sources(bananads-thunkcheck PRIVATE src/gengis_renderer.cpp)
+        target_link_libraries(bananads-thunkcheck PRIVATE gengis)
+        target_compile_definitions(bananads-thunkcheck PRIVATE BANANADS_GENGIS=1)
+    endif()
+endif()

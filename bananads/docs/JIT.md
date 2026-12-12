@@ -184,6 +184,16 @@ switch read once per process keeps run A's value in run B of one difftest (`tool
 - **The study's differential ROM** (its own builder, in `tools/dyn/`) is that kind of ROM, and is the obvious
   first input once it is pushed.
 
+### melonDS's register jumps: `bananads-thunkcheck`
+
+melonDS's ARM64 JIT jumps to an address in a register (BX, POP {pc}, LDR pc) through generated functions
+(`Gen_JumpTo9`/`Gen_JumpTo7`), not `JumpTo`. `tools/thunkcheck.cpp` (aarch64, `BANANADS_JIT=melonds`; build-device.sh
+builds it) runs a game 600 frames, then calls both on the same CPU state, every kind, region, alignment and mode, and
+compares the cycles, R15, CPSR and code timings they leave, and that the function keeps every other register and
+byte of the CPU: `bananads-thunkcheck [--frames N] [--set K=V]... rom.nds` prints `ARM9 mismatches X / N` and
+`ARM7 mismatches X / N`, exit 0 when both are 0. Before patch 0450 (melonDS #2813) it found 608/704 and 192/384 on
+Mario Kart DS and Platinum; with it, 0 (BananaLinux #270).
+
 ## Where JIT work can make BananaDS faster (for milestone B)
 
 These are measured on a device first (`perf`, and `headless` fps):

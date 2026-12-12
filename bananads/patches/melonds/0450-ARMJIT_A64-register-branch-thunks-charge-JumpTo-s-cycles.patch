@@ -1,0 +1,141 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Danele Murua <danele@onniehex.dev>
+Date: Tue, 1 Dec 2026 07:22:31 -0800
+Subject: [PATCH] ARM64 JIT: fix ARM9/ARM7 register branch thunk cycle counts
+
+Gen_JumpTo9 had three timing bugs compared to ARMv5::JumpTo:
+- MemTimings was indexed without scaling by the 4-byte row stride,
+  reading an unrelated page's timing (8 cycles instead of 3 for cached
+  main RAM).
+- The first fetch cost was doubled instead of charging the branch fetch
+  followed by the sequential fetch.
+- The Thumb two-fetch condition was inverted.
+
+Gen_JumpTo7 also had the bus widths swapped, using 16-bit timings for
+ARM targets and 32-bit timings for Thumb targets.
+
+Because of this, BX / POP {pc} / LDR pc on ARM64 hosts heavily
+overcharged ARM9 cycles compared to the interpreter and x64 JIT
+(see #2639).
+
+(melonDS #2813, ported onto BananaDS's patches)
+
+Ported from onnie81/melonDS arm64-jit-branch-cycles b6606e065a. BananaDS's patch 0007 (OptDynAddr) has the
+thunks leave the next block's address in W4 for DynExitA; the conflict was there: W4 is still set right after
+the target is masked (addr & ~3, or (addr & ~1) | 1 for Thumb, before the two-fetch branch), and the cycle code
+uses only W1-W3, so W4 and every other register stay as before (pinned guest registers in w19 up, patch 0300,
+are not touched). Checked with bananads-thunkcheck (SuperDrastic bananads/tools/thunkcheck.cpp): the thunks
+against ARMv5::JumpTo / ARMv4::JumpTo on a game's state, every kind, region, alignment and mode.
+---
+ src/ARMJIT_A64/ARMJIT_Branch.cpp | 54 ++++++++++++++++++++++----------
+ 1 file changed, 37 insertions(+), 17 deletions(-)
+
+diff --git a/src/ARMJIT_A64/ARMJIT_Branch.cpp b/src/ARMJIT_A64/ARMJIT_Branch.cpp
+index 5a35340..5238f79 100644
+--- a/src/ARMJIT_A64/ARMJIT_Branch.cpp
++++ b/src/ARMJIT_A64/ARMJIT_Branch.cpp
+@@ -217,7 +217,26 @@ void* Compiler::Gen_JumpTo9(int kind)
+     AlignCode16();
+     void* res = GetRXPtr();
+ 
++    // Match ARMv5::JumpTo: charge each 32-bit code fetch separately
++    // W0 = addr, W1 = region code timing, W2 = ITCM size
++    auto codeFetch = [this](bool branch)
++    {
++        MOVI2R(W3, kCodeCacheTiming);
++        if (!branch)
++        {
++            TSTI2R(W0, 0x1F);
++            CSINC(W3, W3, WZR, CC_EQ);
++        }
++        CMP(W1, 0xFF);
++        CSEL(W3, W3, W1, CC_EQ);
++        CMP(W0, W2);
++        CSINC(W3, W3, WZR, CC_HS);
++        ADD(RCycles, RCycles, W3);
++    };
++
++    // MemTimings is 4 bytes per 4KB page -> MemTimings[addr >> 12][0]
+     LSR(W1, W0, 12);
++    LSL(W1, W1, 2);
+     ADDI2R(W1, W1, offsetof(ARMv5, MemTimings), W2);
+     LDRB(W1, RCPU, W1);
+ 
+@@ -225,12 +244,6 @@ void* Compiler::Gen_JumpTo9(int kind)
+ 
+     STR(INDEX_UNSIGNED, W1, RCPU, offsetof(ARMv5, RegionCodeCycles));
+ 
+-    CMP(W1, 0xFF);
+-    MOVI2R(W3, kCodeCacheTiming);
+-    CSEL(W1, W3, W1, CC_EQ);
+-    CMP(W0, W2);
+-    CSINC(W1, W1, WZR, CC_HS);
+-
+     FixupBranch switchToThumb;
+     if (kind == 0)
+         switchToThumb = TBNZ(W0, 0);
+@@ -244,11 +257,10 @@ void* Compiler::Gen_JumpTo9(int kind)
+         ANDI2R(W0, W0, ~3);
+         if (OptDynAddr)
+             MOV(W4, W0);   // (the next block's address, for DynExitA; | 1 for Thumb below)
++        codeFetch(true);
+         ADD(W0, W0, 4);
+         STR(INDEX_UNSIGNED, W0, RCPU, offsetof(ARMv5, R[15]));
+-
+-        ADD(W1, W1, W1);
+-        ADD(RCycles, RCycles, W1);
++        codeFetch(false);
+         RET();
+     }
+ 
+@@ -264,13 +276,19 @@ void* Compiler::Gen_JumpTo9(int kind)
+         ANDI2R(W0, W0, ~1);
+         if (OptDynAddr)
+             ORRI2R(W4, W0, 1);   // (| 1: Thumb, for DynExitA and DYNCACHE's key)
++        FixupBranch twoFetches = TBNZ(W0, 1);
++
++        codeFetch(true);
+         ADD(W0, W0, 2);
+         STR(INDEX_UNSIGNED, W0, RCPU, offsetof(ARMv5, R[15]));
++        RET();
+ 
+-        ADD(W2, W1, W1);
+-        TSTI2R(W0, 0x2);
+-        CSEL(W1, W1, W2, CC_EQ);
+-        ADD(RCycles, RCycles, W1);
++        SetJumpTarget(twoFetches);
++        SUB(W0, W0, 2);
++        codeFetch(true);
++        ADD(W0, W0, 4);
++        STR(INDEX_UNSIGNED, W0, RCPU, offsetof(ARMv5, R[15]));
++        codeFetch(false);
+         RET();
+     }
+ 
+@@ -295,8 +313,9 @@ void* Compiler::Gen_JumpTo7(int kind)
+     
+     if (kind == 0 || kind == 1)
+     {
+-        UBFX(W2, W3, 0, 8);
+-        UBFX(W3, W3, 8, 8);
++        // ARM fetch uses 32-bit bus timings (N32 + S32)
++        UBFX(W2, W3, 16, 8);
++        UBFX(W3, W3, 24, 8);
+         ADD(W2, W3, W2);
+         ADD(RCycles, RCycles, W2);
+ 
+@@ -321,8 +340,9 @@ void* Compiler::Gen_JumpTo7(int kind)
+             ORRI2R(RCPSR, RCPSR, 0x20);
+         }
+ 
+-        UBFX(W2, W3, 16, 8);
+-        UBFX(W3, W3, 24, 8);
++        // Thumb fetch uses 16-bit bus timings (N16 + S16)
++        UBFX(W2, W3, 0, 8);
++        UBFX(W3, W3, 8, 8);
+         ADD(W2, W3, W2);
+         ADD(RCycles, RCycles, W2);
+ 
+-- 
+2.43.0
+
