@@ -10,7 +10,7 @@
 #                          patches go on a copy of it, already-applied ones (the series as commits) left as they are
 # Needs: g++-aarch64-linux-gnu, cmake, ninja-build, and the arm64 dev packages libdrm-dev, libasound2-dev, zlib1g-dev
 # (docs/DEVICE-TEST.md, "Building"). The working tree is built, uncommitted changes included.
-#   BANANADS_BOOTLIN=<dir> sh bananads/tools/build-device.sh [--bananalinux <path>] [--melonds <dir>] <outdir>
+#   BANANADS_BOOTLIN=<dir> [BANANADS_BUILD_ID=<id>] sh bananads/tools/build-device.sh [--bananalinux <path>] [--melonds <dir>] <outdir>
 set -eu
 export LC_ALL=C   # the patches' name order in globs
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -93,8 +93,22 @@ else
 fi
 # the commit as the build id on --version's line and the log's first line ("BananaDS 0.1.0 (d6b25ad)"): the shipped
 # build says "BananaDS 0.1.0" too, and the logs from a run with this one in its place have to say which ran
-# (BananaLinux #270); --exclude='*' keeps SuperDrastic's own tags out of it
-ID=$(git -C "$ROOT" -c safe.directory="$ROOT" describe --always --dirty --exclude='*' 2>/dev/null || echo unknown)
+# (BananaLinux #270); --exclude='*' keeps SuperDrastic's own tags out of it. "-untracked" when the copy above took
+# files git doesn't track (the commit doesn't name them), and with --melonds that tree's commit after "-melonds-".
+# BANANADS_BUILD_ID=<id> replaces all of it, for a tree that is no commit's own: the pre-#2813 build was a commit
+# with patches 0450-0454 taken out, "<commit>-pre2813" (docs/superpowers/results/2026-12-2813-owner-runs.md)
+if [ -n "${BANANADS_BUILD_ID:-}" ]; then
+    ID=$BANANADS_BUILD_ID
+else
+    ID=$(git -C "$ROOT" -c safe.directory="$ROOT" describe --always --dirty --exclude='*' 2>/dev/null || echo unknown)
+    if git -C "$ROOT" -c safe.directory="$ROOT" status --porcelain --untracked-files=all -- bananads src/third_party/rcheevos |
+        grep -q '^??'; then
+        ID=$ID-untracked
+    fi
+    if [ -n "$MELONDS" ]; then
+        ID=$ID-melonds-$(git -C "$MELONDS" -c safe.directory="$MELONDS" describe --always --dirty --exclude='*' 2>/dev/null || echo unknown)
+    fi
+fi
 # bananads.mk's options
 cmake -S "$SRC/bananads" -B "$B" -G Ninja -DCMAKE_BUILD_TYPE=Release "$@" $MELOPT -DBANANADS_BUILD_ID="$ID" \
     -DBANANADS_JIT=melonds -DBANANADS_SDL=OFF -DBANANADS_ALSA=ON -DBANANADS_KMS=ON -DBANANADS_LAN=OFF \
