@@ -44,7 +44,8 @@ BANANADS_SSH_KEY=~/.ssh/<key> sh bananads/tools/deploy-device.sh ~/bd-ship root@
   `BANANADS_BOOTLIN` copies the arm64 packages' headers, libraries and `.pc` files (installed above) into
   `$BANANADS_BOOTLIN/aarch64-buildroot-linux-gnu/sysroot/usr` itself; later builds find them there. Nothing to do
   by hand; a fresh unpack of the toolchain gets them again at its first build.
-- `deploy-device.sh` puts both in `/data/.research/bin/` on the handheld and prints `bananads --version`. With them
+- `deploy-device.sh` puts the four (`bananads`, `bananads-difftest`, `bananads-thunkcheck`, `bananads-jitcycles`)
+  in `/data/.research/bin/` on the handheld and prints `bananads --version`. With them
   go the device check (`/data/.research/device-check.sh`, `switches.txt`, `known.txt`) and the stress ROMs it runs
   (`/data/.research/stress/{arm,thumb}/`), which it builds with `stressrom/build.py` (clang, lld, llvm).
 - Keep a reference build for speed beside it: `/data/.research/bin/bananads-base` is the shipped source's
@@ -83,8 +84,9 @@ of its own) with the DS clock fixed (`rtc.fixed`):
   exact) or doesn't (its off side isn't repeatable, which is a finding of its own). Then split its line into its
   parts (`--switches` runs one) to find which, and put that part on a line of its own above the group: a group whose
   run is that part's, frame for frame, says "the same run as <part>'s off side", so its other parts are seen exact.
-  Three such parts are there now (`loopcode`: Spirit Tracks and TWEWY; `inval16`: Spirit Tracks; `lazyflags`:
-  Platinum; `docs/superpowers/results/2026-12-check.md`), recorded in `known.txt` (below).
+  Three such parts were found on melonDS `068ef390` (`loopcode`: Spirit Tracks and TWEWY; `inval16`: Spirit
+  Tracks; `lazyflags`: Platinum; `docs/superpowers/results/2026-12-check.md`). They went away with patch 0450
+  (melonDS #2813's register jumps; `docs/superpowers/results/2026-12-2813.md`), and `known.txt` (below) is empty.
 - **Known findings** (`tools/known.txt`, deployed beside `switches.txt`): `<game> <line> [=<part>]`, a `#` comment
   saying which patch. A listed failure is KNOWN, not counted in the exit code, only when its off side repeats and,
   for `=<part>`, its run is that part's off side byte for byte (the part is run if the check didn't run it). Never

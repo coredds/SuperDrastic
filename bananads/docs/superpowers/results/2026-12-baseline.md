@@ -157,8 +157,10 @@ The first round, before the handheld went to idle sleep mid-run (`awake.pid` was
   rotated per round as in the rerun (round 1 reference, test; round 2 test, reference; round 3 reference, test, or
   the three-way rotation above with three binaries), at least 30 s idle before each run, `banana-perf
   superdrastic`, the player's configuration with `rtc.fixed`, 1800 frames, fps from frame 600. The test is within
-  noise when its runs fall inside the reference's three-run spread from that session; a mean gap under ~1% with runs
-  on both sides is what two builds of the same code did here, and needs a rerun before it is called a difference.
+  noise when the median of its three rounds is within 1.5% of the reference's median from the same session (the
+  device check's rule, `docs/DEVICE-TEST.md`). This file first used "inside the reference's three-run spread", but
+  above, three runs' spread (0.1 fps in Spirit Tracks) was narrower than the drift between sessions, and two builds
+  of the same code fell outside it.
 - Without `rtc.fixed`, no two runs of these games keep the same main RAM past the first few frames.
 - A run script checks that no emulator is running (`pidof bananads drastic`) before it takes `/run/banana/awake.pid`
   or sets its traps, so finding the player's game it exits without touching the clocks.

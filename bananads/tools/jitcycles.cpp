@@ -1,9 +1,10 @@
 // bananads-jitcycles: the cycles melonDS's ARM64 JIT charges for a compiled block against the interpreter's for the
-// same instructions from the same state. melonDS #2813 found four places where they part (BananaLinux #270, the
-// suspect for Pokemon Black 2's freeze on the handheld): the register jumps (bananads-thunkcheck), and the three this
-// checks: Comp_AddCycles_C(true) put a condition-failed instruction's cycles into the block's constant ones, charged
-// whether it ran or not (group 1); the ARM7's multiplies added the code cycles twice and the multiplier's width never
-// (group 2); a Thumb MUL charged its code cycles twice (group 3). Group 4 is one #2813 left (in both of melonDS's
+// same instructions from the same state. melonDS #2813 reports the register jumps (bananads-thunkcheck); its author's
+// branch (onnie81/melonDS arm64-jit-branch-cycles) fixes three more places where they part, and this checks those
+// (BananaLinux #270, the suspect for Pokemon Black 2's freeze on the handheld): Comp_AddCycles_C(true) put a
+// condition-failed instruction's cycles into the block's constant ones, charged whether it ran or not (group 1); the
+// ARM7's multiplies added the code cycles twice and the multiplier's width never (group 2); a Thumb MUL charged its
+// code cycles twice (group 3). Group 4 is one #2813 left (in both of melonDS's
 // JITs): a conditional instruction whose cycles are the same either way charged them only when its condition passed
 // (BananaDS patch 0454). Group 5 reads the flags after a multiply (group 2's fix counts with a CMP, which writes the
 // host's NZCV, where BananaDS keeps the guest's flags).

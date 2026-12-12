@@ -7,15 +7,18 @@
 # MELONDS_* variables (getenv in the patched melonDS tree), 2026-12, melonDS 068ef390.
 
 # Parts split out of a group that differed (2026-12, docs/superpowers/results/2026-12-check.md), first, so that the
-# group's own line can say "the same run as <part>'s off side" when that part is all that differs:
-# - LOOPREGS's RegionCodeCycles stored once at a loop's entry (patch 0385): Spirit Tracks's registers and timing
-#   differ from frame 224, its sound from 478, its RAM at 3 frames; TWEWY's registers at 4 frames from 889; every
-#   line that turns LOOPREGS off (jit_no, jit_old) gives this run frame for frame
+# group's own line can say "the same run as <part>'s off side" when that part is all that differs. Each differed
+# until patch 0450 (melonDS #2813's register jumps) and has been the same as the player's run since
+# (docs/superpowers/results/2026-12-2813.md); they stay as lines of their own:
+# - LOOPREGS's RegionCodeCycles stored once at a loop's entry (patch 0385): until 0450, Spirit Tracks's registers
+#   and timing differed from frame 224, its sound from 478, its RAM at 3 frames; TWEWY's registers at 4 frames from
+#   889; every line that turns LOOPREGS off (jit_no, jit_old) gave this run frame for frame
 loopcode y MELONDS_JIT_NOLOOPCODE=1
-# - a write drops only the blocks in its 16 bytes (patch 0016): Spirit Tracks's registers and timing at frame 63 alone
+# - a write drops only the blocks in its 16 bytes (patch 0016): until 0450, Spirit Tracks's registers and timing at
+#   frame 63 alone
 inval16 y jit.inval16=off
 # - the guest's flags kept in the host's NZCV across instructions (patch 0007's LAZYFLAGS; MELONDS_JIT_NOKEEPFLAGS
-#   turns it off too): Platinum's registers at frame 1477 alone, nothing else
+#   turns it off too): until 0450, Platinum's registers at frame 1477 alone, nothing else
 lazyflags y MELONDS_JIT_NOLAZYFLAGS=1
 # melonDS's AArch64 JIT's code generation (patches 0001-0386): every MELONDS_JIT_NO* part, PINREGS, the slice chain
 # and LOOPREGS (settings: the variables for those are values the settings set themselves)
