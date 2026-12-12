@@ -21,8 +21,9 @@
 # median of three rounds after 30 s idle each (with --ref, the order rotated and the gap to the reference).
 #
 # The report: /data/.research/out/check-<date>.md (the runs' files in out/check-<date>/). Exit 0 when every comparison
-# is equal and every run exited 0 (speed is reported, never failed: a change may cost speed on purpose), 1 when one
-# isn't, 2 when nothing was run (usage, files missing, or the player's game running).
+# is equal or a known finding as known.txt records it (KNOWN: its off side repeats and, for "=<part>", its run is that
+# part's), and every run exited 0 (speed is reported, never failed: a change may cost speed on purpose); 1 when not;
+# 2 when nothing was run (usage, files missing, or the player's game running).
 #
 # It writes only under /data/.research and /tmp, plus /run/banana/awake.pid while it runs when nobody holds it
 # (bananad's idle sleep counts only input: a headless run isn't, and the handheld would sleep in the middle of it);
@@ -33,6 +34,7 @@ R=/data/.research
 BIN=$R/bin/bananads
 DT=$R/bin/bananads-difftest
 LIST=$R/switches.txt
+KNOWNF=$R/known.txt   # the findings recorded so far: "<game> <line> [=<part>]"
 RTC=rtc.fixed=2026-01-01T12:00:00
 PLAYER="render.renderer=gengis render.scale=2"   # run-bananads's (none of the default games has a timing of its own)
 
@@ -62,12 +64,26 @@ for f in "$BIN" "$DT"; do
     [ -x "$f" ] || { echo "device-check.sh: no $f (deploy-device.sh puts it there)" >&2; exit 2; }
 done
 [ -f "$LIST" ] || { echo "device-check.sh: no $LIST (deploy-device.sh puts it there)" >&2; exit 2; }
+[ -f "$KNOWNF" ] || { echo "device-check.sh: no $KNOWNF (deploy-device.sh puts it there)" >&2; exit 2; }
 [ -z "$REF" ] || [ -x "$REF" ] || { echo "device-check.sh: no binary $REF" >&2; exit 2; }
 
 # switches.txt: "<name> <quick y|n> <off side...>", # comments
 lines() { sed -e 's/#.*//' "$LIST" | awk 'NF'; }
 bad=$(lines | awk 'NF < 3 || ($2 != "y" && $2 != "n") { print NR ": " $0; exit }')
 [ -z "$bad" ] || { echo "device-check.sh: $LIST: not \"<name> <y|n> <settings...>\": $bad" >&2; exit 2; }
+# known.txt: "<game> <line> [=<part>]", # comments; every line and part must be a line of switches.txt
+knowns() { sed -e 's/#.*//' "$KNOWNF" | awk 'NF'; }
+bad=$(knowns | awk 'NF < 2 || NF > 3 || (NF == 3 && $3 !~ /^=./) { print $0; exit }')
+[ -z "$bad" ] || { echo "device-check.sh: $KNOWNF: not \"<game> <line> [=<part>]\": $bad" >&2; exit 2; }
+for k in $(knowns | awk '{ print $2; if (NF == 3) print substr($3, 2) }'); do
+    lines | awk -v n="$k" '$1 "" == n "" { f = 1 } END { exit !f }' ||
+        { echo "device-check.sh: $KNOWNF names $k, which isn't a line of $LIST" >&2; exit 2; }
+done
+# known_of <game> <line>: prints "-" (listed) or the part (listed as =<part>); exit 1 when not listed
+known_of() {
+    knowns | awk -v g="$1" -v n="$2" '$1 "" == g "" && $2 "" == n "" { print (NF == 3 ? substr($3, 2) : "-"); f = 1; exit }
+        END { exit !f }'
+}
 if [ -n "$SW" ]; then
     for s in $SW; do
         lines | awk -v n="$s" '$1 "" == n "" { f = 1 } END { exit !f }' ||
@@ -106,8 +122,12 @@ if pidof bananads drastic >/dev/null; then
     exit 2
 fi
 [ -e /run/banana/awake.pid ] || { echo $$ > /run/banana/awake.pid; AWAKE=1; }
-trap 'banana-perf ui; [ -n "${AWAKE:-}" ] && rm -f /run/banana/awake.pid' EXIT
+trap 'banana-perf ui >/dev/null 2>&1; [ -n "${AWAKE:-}" ] && rm -f /run/banana/awake.pid' EXIT
 trap 'exit 130' INT TERM HUP
+# a dropped ssh without a terminal (dropbear) sends no HUP: the next write to the closed output would kill the shell
+# with SIGPIPE, past the EXIT trap, leaving the clocks at superdrastic and a dead pid in awake.pid. Ignored, the
+# check runs to its end and writes its report; the lost lines went to the log too.
+trap '' PIPE
 # the environment of the shell it was started from stays out: an exported BANANADS_<KEY> is a setting, and a
 # MELONDS_* a switch, for every run
 for v in $(env | sed -n 's/^\(BANANADS_[A-Za-z0-9_]*\)=.*/\1/p; s/^\(MELONDS_[A-Za-z0-9_]*\)=.*/\1/p'); do
@@ -122,22 +142,32 @@ mkdir -p "$O" "$W/d" "$W/saves" "$W/states" "$R/roms"
 : > "$W/d/none.conf"
 LOG=$O/log.txt
 T0=$(date +%s)
-FAILS=0 CHECKS=0
+FAILS=0 CHECKS=0 KNOWNS=0
 TZ0=/sys/class/thermal/thermal_zone0/temp
 
 say() { echo "$*"; echo "$*" >> "$LOG"; }
 md() { echo "$*" >> "$REPORT"; }
 temp() { awk '{ printf "%.1f", $1 / 1000 }' "$TZ0" 2>/dev/null; }
-# row <game> <check> <PASS|FAIL> <detail> <seconds>
+# row <game> <check> <PASS|KNOWN|FAIL> <detail> <seconds>: KNOWN, a failure known.txt lists (and as it lists it),
+# doesn't count against the exit code
 row() {
     CHECKS=$((CHECKS + 1))
-    [ "$3" = PASS ] || FAILS=$((FAILS + 1))
-    md "| $1 | $2 | $([ "$3" = PASS ] && echo PASS || echo "**$3**") | $4 | $5 |"
+    case $3 in
+        PASS) md "| $1 | $2 | PASS | $4 | $5 |" ;;
+        KNOWN) KNOWNS=$((KNOWNS + 1)); md "| $1 | $2 | KNOWN | $4 | $5 |" ;;
+        *) FAILS=$((FAILS + 1)); md "| $1 | $2 | **$3** | $4 | $5 |" ;;
+    esac
     say "$3 $1 $2: $4 (${5} s)"
 }
 # /data outside /data/.research: names, sizes, mtimes, depth 3
 ls_data() { find /data -maxdepth 3 -path /data/.research -prune -o -exec stat -c '%Y %s %n' {} \; 2>/dev/null | sort; }
 
+# split_line <name>: a switches.txt line's off side, its environment variables in LW_ENVS, its settings in LW_SETS
+split_line() {
+    lw=$(lines | awk -v n="$1" '$1 "" == n "" { for (i = 3; i <= NF; i++) print $i; exit }')
+    LW_ENVS=$(echo "$lw" | grep -E '^[A-Z][A-Z0-9_]*=')
+    LW_SETS=$(echo "$lw" | grep -vE '^[A-Z][A-Z0-9_]*=')
+}
 # hashrun <file> <rom> <environment words> <setting words>: one process of difftest, run A only, its hashes to <file>
 # (the player's configuration, the clock fixed, then the words: later settings win); difftest's exit code. (ash has
 # no local variables: the names here are hashrun's own, apart from the callers' loops)
@@ -192,6 +222,7 @@ md "| Build | \`$BIN\`: $("$BIN" --version 2>&1 | head -n 1), md5 $(md5sum "$BIN
 md "| Configuration | $PLAYER $RTC, headless, $FRAMES frames |"
 md "| Games | $GAMES |"
 md "| Switches | $SW |"
+md "| Known findings | $(knowns | awk '{ printf "%s%s %s%s", (NR > 1 ? ", " : ""), $1, $2, (NF == 3 ? " " $3 : "") }') (\`$KNOWNF\`) |"
 md "| Temperature at the start | $(temp) °C |"
 md ""
 md "Each check is two processes of \`bananads-difftest --every --regs --timing --vram --audio --fresh-save --hashes\`"
@@ -237,19 +268,20 @@ for g in $GAMES; do
     differed=""   # this game's switches that differed so far
     for s in $SW; do
         t=$(date +%s)
-        words=$(lines | awk -v n="$s" '$1 "" == n "" { for (i = 3; i <= NF; i++) print $i; exit }')
-        envs=$(echo "$words" | grep -E '^[A-Z][A-Z0-9_]*=')
-        sets=$(echo "$words" | grep -vE '^[A-Z][A-Z0-9_]*=')
-        hashrun "$O/$name-$s.h" "$rom" "$envs" "$sets"
+        kn=$(known_of "$name" "$s")
+        listed=$?
+        split_line "$s"
+        hashrun "$O/$name-$s.h" "$rom" "$LW_ENVS" "$LW_SETS"
         if ! runok $? "$O/$name-$s.h"; then
             row "$name" "$s" FAIL "$WHY" "$(secs "$t")"
         elif hcmp "$O/$name-on.h" "$O/$name-$s.h"; then
-            row "$name" "$s" PASS "same as the player's" "$(secs "$t")"
+            if [ $listed = 0 ]; then row "$name" "$s" PASS "same as the player's: known, now exact (known.txt)" "$(secs "$t")"
+            else row "$name" "$s" PASS "same as the player's" "$(secs "$t")"; fi
         else
-            d=$WHY
-            hashrun "$O/$name-$s-2.h" "$rom" "$envs" "$sets"
+            d=$WHY rep=0
+            hashrun "$O/$name-$s-2.h" "$rom" "$LW_ENVS" "$LW_SETS"
             if ! runok $? "$O/$name-$s-2.h"; then d="$d; its second run failed: $WHY"
-            elif hcmp "$O/$name-$s.h" "$O/$name-$s-2.h"; then d="$d; the off side repeats: not exact"
+            elif hcmp "$O/$name-$s.h" "$O/$name-$s-2.h"; then d="$d; the off side repeats: not exact"; rep=1
             else d="$d; the off side doesn't repeat ($WHY)"; fi
             # a group that differs only by a part already found (a line of that part earlier in switches.txt) gives
             # that part's run frame for frame: said, so the group's other parts are seen to be exact
@@ -257,7 +289,27 @@ for g in $GAMES; do
                 cmp -s "$O/$name-$p.h" "$O/$name-$s.h" && { d="$d; the same run as $p's off side"; break; }
             done
             differed="$differed $s"
-            row "$name" "$s" FAIL "$d" "$(secs "$t")"
+            # known.txt: KNOWN only when the off side repeats, and for "=<part>" when its run is that part's off
+            # side's byte for byte (the part run here if this check didn't run it); never by frame numbers, which
+            # move whenever the JIT's cycles do
+            res=FAIL
+            if [ $listed = 0 ] && [ $rep = 0 ]; then
+                d="$d; known.txt lists it, but a known finding must repeat"
+            elif [ $listed = 0 ] && [ "$kn" = - ]; then
+                res=KNOWN d="$d; known (known.txt)"
+            elif [ $listed = 0 ]; then
+                if [ ! -f "$O/$name-$kn.h" ]; then
+                    split_line "$kn"
+                    hashrun "$O/$name-$kn.h" "$rom" "$LW_ENVS" "$LW_SETS"
+                    runok $? "$O/$name-$kn.h" || rm -f "$O/$name-$kn.h"
+                fi
+                if [ -f "$O/$name-$kn.h" ] && cmp -s "$O/$name-$kn.h" "$O/$name-$s.h"; then
+                    res=KNOWN d="$d; known (known.txt: the same run as $kn's off side)"
+                else
+                    d="$d; known.txt lists it as =$kn, but its run isn't $kn's off side"
+                fi
+            fi
+            row "$name" "$s" $res "$d" "$(secs "$t")"
         fi
     done
 done
@@ -390,6 +442,9 @@ cat "$SPEED" >> "$REPORT"
 md ""
 md "Temperature at the end: $(temp) °C; $(( ($(date +%s) - T0) / 60 )) minutes. The runs' files: \`$O\`."
 md ""
-if [ $FAILS = 0 ]; then md "**All $CHECKS checks passed.**"; else md "**$FAILS of $CHECKS checks failed.**"; fi
-say "report: $REPORT ($FAILS of $CHECKS failed, $(( ($(date +%s) - T0) / 60 )) min)"
+K=""
+[ $KNOWNS = 0 ] || K="; $KNOWNS known findings (known.txt), as recorded"
+if [ $FAILS = 0 ]; then md "**Nothing failed beyond the known findings: $CHECKS checks$K.**"
+else md "**$FAILS of $CHECKS checks failed$K.**"; fi
+say "report: $REPORT ($FAILS of $CHECKS failed, $KNOWNS known, $(( ($(date +%s) - T0) / 60 )) min)"
 [ $FAILS = 0 ]

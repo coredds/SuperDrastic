@@ -34,7 +34,8 @@
 // difftest's own check (tests/difftest_test.sh, BananaLinux #270) needs a difference it must find, so run B's
 // settings may hold two pokes (compiled in always; unset, they cost nothing): test.vram_poke=1 flips a byte of VRAM
 // bank A after frame 100, test.audio_poke=1 changes the first sample frame 100 hands the frontend (the copy that is
-// hashed: the run itself goes on as before).
+// hashed: the run itself goes on as before), test.regs_poke=1|2 flips the top bit of one or two register words in
+// frame 100's hashed copy (a flag-only difference, below).
 //
 // The two back-ends aren't cycle-exact with each other (melonDS's JIT counts cycles per block), so a game can
 // drift apart in timing without a bug. Test ROMs that compute, write a result block and halt are the reliable
@@ -128,16 +129,22 @@ static std::vector<Press> parse_input(const std::string& spec) {
 }
 
 // FNV-1a's step on 8 bytes at a time: byte by byte, hashing main RAM and VRAM after every frame took ~40% of a
-// 1800-frame run on the handheld (57 s against 33). Each step is one-to-one in the state and in the word, so a run
-// that differs in one word still ends with another hash.
+// 1800-frame run on the handheld (57 s against 33). A multiply carries only upward, so a difference in a word's
+// high bits alone (a flag of a CPSR in the high half) stayed in the hash's high bits, and two flips of a word's top
+// bit cancelled outright (tests/difftest_test.sh's regs pokes): the high half is folded into the low after each
+// multiply. Each step stays one-to-one in the state and in the word.
+static inline uint64_t fnv_step(uint64_t h, uint64_t w) {
+    h = (h ^ w) * 1099511628211ull;
+    return h ^ (h >> 32);
+}
 static uint64_t fnv(const uint8_t* p, size_t n, uint64_t h = 1469598103934665603ull) {
     size_t i = 0;
     for (; i + 8 <= n; i += 8) {
         uint64_t w;
         memcpy(&w, p + i, 8);
-        h = (h ^ w) * 1099511628211ull;
+        h = fnv_step(h, w);
     }
-    for (; i < n; i++) h = (h ^ p[i]) * 1099511628211ull;
+    for (; i < n; i++) h = fnv_step(h, p[i]);
     return h;
 }
 
@@ -162,6 +169,7 @@ static long run(const Opts& o, const std::vector<std::string>& sets, long stop, 
     }
     // the deliberate differences of difftest's own check (the header): frame 100 is f == 99
     const bool vram_poke = cfg.flag("test.vram_poke", false), audio_poke = cfg.flag("test.audio_poke", false);
+    const long regs_poke = cfg.num("test.regs_poke", 0);
     Emu emu(cfg);
     if (!emu.load_rom(o.rom)) exit(2);
     const melonDS::GPU& gpu = emu.nds()->GPU;
@@ -198,6 +206,13 @@ static long run(const Opts& o, const std::vector<std::string>& sets, long stop, 
                 uint32_t r[2][17];
                 emu.cpu_regs(0, r[0]);
                 emu.cpu_regs(1, r[1]);
+                // the high-bit pokes (the copy that is hashed, at frame 100): 1 the ARM7's N flag (bit 31 of its
+                // CPSR, the high half of a 64-bit word of the array); 2 that and bit 31 of the ARM9's r1, also a
+                // high half: two flips of a word's top bit cancel in a hash whose high bits never reach its low ones
+                if (regs_poke && f == 99) {
+                    r[1][16] ^= 0x80000000u;
+                    if (regs_poke == 2) r[0][1] ^= 0x80000000u;
+                }
                 h.h[H_REGS] = fnv((const uint8_t*)r, sizeof(r));
             }
             if (o.timing) {

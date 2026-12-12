@@ -43,7 +43,7 @@ BANANADS_SSH_KEY=~/.ssh/<key> sh bananads/tools/deploy-device.sh ~/bd-ship root@
   `$BANANADS_BOOTLIN/aarch64-buildroot-linux-gnu/sysroot/usr` itself; later builds find them there. Nothing to do
   by hand; a fresh unpack of the toolchain gets them again at its first build.
 - `deploy-device.sh` puts both in `/data/.research/bin/` on the handheld and prints `bananads --version`. With them
-  go the device check (`/data/.research/device-check.sh` and `switches.txt`) and the stress ROMs it runs
+  go the device check (`/data/.research/device-check.sh`, `switches.txt`, `known.txt`) and the stress ROMs it runs
   (`/data/.research/stress/{arm,thumb}/`), which it builds with `stressrom/build.py` (clang, lld, llvm).
 - Keep a reference build for speed beside it: `/data/.research/bin/bananads-base` is the shipped source's
   (`docs/superpowers/results/2026-12-baseline.md`); a build of the commit a change sits on does as well (copy it
@@ -82,8 +82,12 @@ of its own) with the DS clock fixed (`rtc.fixed`):
   parts (`--switches` runs one) to find which, and put that part on a line of its own above the group: a group whose
   run is that part's, frame for frame, says "the same run as <part>'s off side", so its other parts are seen exact.
   Three such parts are there now (`loopcode`: Spirit Tracks and TWEWY; `inval16`: Spirit Tracks; `lazyflags`:
-  Platinum; `docs/superpowers/results/2026-12-check.md`), so the check fails on those games until they are fixed:
-  compare a change's report with that file's.
+  Platinum; `docs/superpowers/results/2026-12-check.md`), recorded in `known.txt` (below).
+- **Known findings** (`tools/known.txt`, deployed beside `switches.txt`): `<game> <line> [=<part>]`, a `#` comment
+  saying which patch. A listed failure is KNOWN, not counted in the exit code, only when its off side repeats and,
+  for `=<part>`, its run is that part's off side byte for byte (the part is run if the check didn't run it). Never
+  frame numbers: they move with the JIT's cycles. A listed line that is now the same as the player's run says
+  "known, now exact" (take it out). A new finding goes in only once it is recorded in a results file.
 - **The stress ROMs** compute a checksum of their first 64 frames' surfaces into a result block
   (`stressrom/main9.c`'s `stress_result`, "DONE" when complete), which `--region` compares: the rest of their RAM
   can't, the JIT's ARM9 boots slower than the interpreter's and their frame counters stay apart.
@@ -92,8 +96,9 @@ of its own) with the DS clock fixed (`rtc.fixed`):
   `--ref` the order is rotated each round and the gap given; within 1.5% is within noise. Speed is reported, never
   failed: a change may cost speed on purpose (the owner's call; the report says so).
 - **The report:** `/data/.research/out/check-<date>.md`, the runs' files in `out/check-<date>/` (a `.h` file and
-  difftest's output per run, the speed runs' logs). Exit 0 when every comparison is equal and every run exited 0; 1
-  when not; 2 when nothing ran (usage, files missing, the player's game running).
+  difftest's output per run, the speed runs' logs). Exit 0 when every comparison is equal or a known finding as
+  recorded, and every run exited 0: nothing beyond the recorded findings; 1 when not; 2 when nothing ran (usage,
+  files missing, the player's game running).
 - **Games:** `.nds` in `/data/.research/roms` (BananaDS opens plain `.nds` only). The check unpacks a missing one
   from the library (`/data/roms/nds/<name>.zip`, read only) itself.
 
@@ -117,7 +122,9 @@ mtimes) is listed before and after, and any change fails the check. It runs noth
 runs (the player's game). A headless run isn't input, so bananad's idle sleep would put the handheld to sleep in the
 middle of it (ssh drops): bananad skips the sleep while `/run/banana/awake.pid` holds a live pid, so the check writes
 its own there when there is none (never over another's) and removes it at the end. The CPU clocks go back to the
-menu's (`banana-perf ui`) at the end, Ctrl-C and a dropped ssh included. Leave the handheld plugged in, and run one
+menu's (`banana-perf ui`) at the end, Ctrl-C and a dropped ssh included (it ignores SIGPIPE: a dropped connection
+without a terminal sends no hangup, and the next write to it would end the shell past its exit trap; the check runs
+to its end and writes its report). Leave the handheld plugged in, and run one
 thing at a time.
 
 ## Runs of your own
