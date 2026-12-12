@@ -118,7 +118,7 @@ static EGLDisplay dpy;
 static GLenum up_fmt; int shader_copy_mode;      /* set by the caller before shader_init */
 static GLuint up_tex[2]; static int up_w[2], up_h[2];
 /* a program and its uniforms; slow = the shader as asked for, fast = its built-in faster twin (if any) */
-typedef struct { GLuint prog; GLint u_tex, u_tsize, u_osize, u_fch; int nearest; } sprog;
+typedef struct { GLuint prog; GLint u_tex, u_tsize, u_osize, u_fch; int marker; } sprog;   /* marker: shader_filter_marker */
 #define NFAST 4
 static sprog slow, fastc[NFAST], *fast = &fastc[0]; static int nfast; static const sprog *cur_prog;
 int shader_fast = 1;
@@ -156,7 +156,7 @@ static char *slurp(const char *path, size_t *n) {
 }
 /* ROCKNIX's built-ins, recognised in libdrastouch.so by what they contain (strings are NUL-separated). nearest: an
  * LCD look drawn over whole DS pixels, which GL_LINEAR blurred under its grid (BananaLinux #114, #315); its source
- * has no "dsflip-filter: nearest" line to say so */
+ * has no "dsflip-filter: nearest" line to say so. Nearest at a whole-number scale only (shader_use_nearest) */
 static const struct { const char *name, *has, *hasnt; int nearest; } sig[] = {
     { "sharp-shimmerless", "pixel_tl", 0, 0 },
     { "lcd1x-nds-color", "vec3(1.91)", 0, 1 },
@@ -174,6 +174,20 @@ int shader_builtin_nearest(const char *name) {
     for (size_t i = 0; i < sizeof nearest_files / sizeof nearest_files[0]; i++)
         if (!strcmp(name, nearest_files[i])) return 1;
     return 0;
+}
+/* a source's own line: 1 "dsflip-filter: nearest" (BananaDS's shaders made for it), -1 "dsflip-filter: linear" (a
+ * card shader with a built-in's name that wants GL_LINEAR), 0 neither */
+int shader_filter_marker(const char *src) {
+    if (strstr(src, "dsflip-filter: nearest")) return 1;
+    return strstr(src, "dsflip-filter: linear") ? -1 : 0;
+}
+static int whole_scale(int s, int d) { return s > 0 && d >= s && d % s == 0; }
+/* GL_NEAREST for this draw: the source's own line, else the name's, but only at a whole-number scale on both axes.
+ * At a fraction (the RG DS's 512x384 frames on 640x480, 1.25x) nearest doubles every fourth column and row and the
+ * picture shimmers as it scrolls, where GL_LINEAR was soft but even (#315) */
+int shader_use_nearest(const char *name, int marker, int sw, int sh, int dw, int dh) {
+    if (marker) return marker > 0;
+    return shader_builtin_nearest(name) && whole_scale(sw, dw) && whole_scale(sh, dh);
 }
 static char *drastouch_source(const char *name, int vertex) {
     const char *has = vertex ? "attribute vec2 a_position" : 0, *hasnt = 0;
@@ -279,7 +293,7 @@ static sprog make_prog(const char *vsrc, const char *pre, const char *fsrc) {
     r.u_tex = glGetUniformLocation(pg, "u_texture"); r.u_tsize = glGetUniformLocation(pg, "u_texture_size");
     r.u_osize = glGetUniformLocation(pg, "u_output_size"); r.u_fch = glGetUniformLocation(pg, "dsf_fch");
     glUniform1i(r.u_tex, 0);
-    r.nearest = strstr(fsrc, "dsflip-filter: nearest") != 0;
+    r.marker = shader_filter_marker(fsrc);
     return r;
 }
 
@@ -339,6 +353,7 @@ static const char *fast_grid2x_fs[] = {
 
 /* on the presenter thread; returns 0 if the shader can't be used (the caller stays zero-copy) */
 static char cur_name[64];   /* the shader asked for (shader_grid4_lut) */
+static int logged[4][4], nlogged;   /* the sizes log_filter has said the filter for */
 int shader_init(int fd, const char *name) {
     drm_fd = fd;
     snprintf(cur_name, sizeof cur_name, "%s", name ? name : "");
@@ -424,7 +439,6 @@ int shader_init(int fd, const char *name) {
                     : "#define SWIZ(c) (c)\nuniform highp float dsf_fch;\n"
                       "#define dsf_FragCoord() vec4(gl_FragCoord.x, dsf_fch - gl_FragCoord.y, gl_FragCoord.zw)\n";
     sprog np = make_prog(vs ? vs : default_vs, pre, ffs);
-    if (shader_builtin_nearest(name)) np.nearest = 1;
     /* a faster built-in twin of this shader (shader_fast): used only once a self-test on the GPU has drawn the same
      * test picture through both, byte for byte, at the frames' sizes (see fast_check) */
     sprog nf[NFAST] = {{0}};
@@ -437,11 +451,13 @@ int shader_init(int fd, const char *name) {
     if (slow.prog) glDeleteProgram(slow.prog);
     for (int i = 0; i < nfast; i++) glDeleteProgram(fastc[i].prog);
     slow = np; nfast = nn; memcpy(fastc, nf, sizeof fastc); fast = &fastc[0];
-    fast_ok = 0; fast_w = fast_h = fast_dw = fast_dh = 0; nseen = 0;
+    fast_ok = 0; fast_w = fast_h = fast_dw = fast_dh = 0; nseen = 0; nlogged = 0;
     cur_prog = 0; use(&slow);
     glDisable(GL_BLEND); glDisable(GL_DITHER);
-    SLOG("[shader] \"%s\" from %s, EGL %d.%d (%s%s, %s display), %s filter%s\n", name, from, maj, min, *dir ? dir : "system ", "libEGL", how,
-         slow.nearest ? "nearest" : "linear", nfast ? "; faster built-in twins, checked at the first frame" : "");
+    SLOG("[shader] \"%s\" from %s, EGL %d.%d (%s%s, %s display), %s%s\n", name, from, maj, min, *dir ? dir : "system ", "libEGL", how,
+         slow.marker > 0 ? "nearest filter (the shader says so)" : slow.marker < 0 ? "linear filter (the shader says so)" :
+         shader_builtin_nearest(name) ? "nearest filter at a whole-number scale, else linear" : "linear filter",
+         nfast ? "; faster built-in twins, checked at the first frame" : "");
     return 1;
 }
 
@@ -465,9 +481,23 @@ static sprog *pick(int sw, int shh, int dw, int dhh) {
     }
     return fast_ok ? fast : &slow;
 }
-static void bind_src(GLuint tex, const sprog *p) {
+/* the filter the shader gets at each frame and panel size, said once a size (the scale decides it: shader_use_nearest) */
+static void log_filter(int sw, int shh, int dw, int dhh) {
+    for (int i = 0; i < nlogged; i++)
+        if (logged[i][0] == sw && logged[i][1] == shh && logged[i][2] == dw && logged[i][3] == dhh) return;
+    if (nlogged < 4) { logged[nlogged][0] = sw; logged[nlogged][1] = shh; logged[nlogged][2] = dw; logged[nlogged][3] = dhh; nlogged++; }
+    if (sw <= 0 || shh <= 0) return;
+    const int n = shader_use_nearest(cur_name, slow.marker, sw, shh, dw, dhh);
+    char scale[32];
+    if ((long)dw * shh == (long)dhh * sw) snprintf(scale, sizeof scale, "%.3gx", (double)dw / sw);
+    else snprintf(scale, sizeof scale, "%.3gx by %.3gx", (double)dw / sw, (double)dhh / shh);
+    SLOG("[shader] \"%s\": %dx%d frames on %dx%d: %s filter (%s%s)\n", cur_name, sw, shh, dw, dhh, n ? "nearest" : "linear", scale,
+         slow.marker ? ", the shader says so" : !shader_builtin_nearest(cur_name) ? "" : n ? ", a whole-number scale" : ", not a whole-number scale");
+}
+static void bind_src(GLuint tex, const sprog *p, int sw, int shh, int dw, int dhh) {
     glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, tex);
-    const GLint f = p->nearest ? GL_NEAREST : GL_LINEAR;
+    log_filter(sw, shh, dw, dhh);
+    const GLint f = shader_use_nearest(cur_name, p->marker, sw, shh, dw, dhh) ? GL_NEAREST : GL_LINEAR;
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, f);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, f);
 }
@@ -515,7 +545,7 @@ static int fast_check(int sw, int shh, int dw, int dhh) {
     glPixelStorei(0x0D05 /* GL_PACK_ALIGNMENT */, 4);
     for (int i = -1; i < nfast && !ok; i++) {         /* -1: the shader itself, the reference */
         const sprog *p = i < 0 ? &slow : &fastc[i];
-        bind_src(t[0], p);
+        bind_src(t[0], p, sw, shh, dw, dhh);
         quad(p, sw, shh, dw, dhh);
         glReadPixels(0, 0, dw, dhh, GL_RGBA, GL_UNSIGNED_BYTE, i < 0 ? a : b);
         if (glGetError()) { SLOG("[shader] fast twin: GL error in its test\n"); goto out; }
@@ -574,7 +604,7 @@ int shader_grid4_lut(unsigned char lut[2][256]) {
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t[1], 0);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) goto out;
     glPixelStorei(0x0D05 /* GL_PACK_ALIGNMENT */, 4);
-    bind_src(t[0], &slow);
+    bind_src(t[0], &slow, sw, shh, dw, dhh);
     quad(&slow, sw, shh, dw, dhh);
     glReadPixels(0, 0, dw, dhh, GL_RGBA, GL_UNSIGNED_BYTE, a);
     if (glGetError()) goto out;
@@ -609,7 +639,7 @@ int shader_draw(uint32_t sh, int sw, int shh, int sp, uint64_t sgen, uint32_t dh
     if (!s || !d) return -1;
     const sprog *p = pick(sw, shh, dw, dhh);
     glBindFramebuffer(GL_FRAMEBUFFER, d->fbo);
-    bind_src(s->tex, p);
+    bind_src(s->tex, p, sw, shh, dw, dhh);
     quad(p, sw, shh, dw, dhh);
     if (finish) glFinish();
     return glGetError() ? -1 : 0;
@@ -647,7 +677,7 @@ int shader_draw_mem(int panel, const void *px, int sw, int shh, int sp, uint32_t
     else for (int y = 0; y < shh; y++) glTexSubImage2D(GL_TEXTURE_2D, 0, 0, y, sw, 1, up_fmt, 0x1401, (const char *)px + (size_t)y * sp);
     const sprog *p = pick(sw, shh, dw, dhh);
     glBindFramebuffer(GL_FRAMEBUFFER, d->fbo);
-    bind_src(up_tex[panel], p);
+    bind_src(up_tex[panel], p, sw, shh, dw, dhh);
     quad(p, sw, shh, dw, dhh);
     if (finish) glFinish();
     return glGetError() ? -1 : 0;
