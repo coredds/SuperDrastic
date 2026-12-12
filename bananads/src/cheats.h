@@ -12,8 +12,10 @@ namespace bananads {
 
 class Cheats {
 public:
-    // the game's list (game: the ROM's file name without its extension); 0 codes when there is none
-    void load(const std::string& game, const std::string& dir, const std::vector<std::string>& cht_dirs);
+    // the game's list (game: the ROM's file name without its extension; header_region: the last letter of the ROM
+    // header's game code, 0 unknown); 0 codes when there is none
+    void load(const std::string& game, const std::string& dir, const std::vector<std::string>& cht_dirs,
+              char header_region = 0);
     int count() const { return (int)codes_.size(); }
     int enabled() const;
     const std::string& name(int i) const { return codes_[i].Name; }
@@ -27,5 +29,10 @@ private:
     std::vector<melonDS::ARCode> codes_;
     std::string mch_, source_;
 };
+
+// RetroArch's file for the game in dir ("" none): the same name; else the same name in the region of the name's
+// region tag only; else (no tag) the header letter's region first (E USA, P Europe, J Japan...), then the USA's,
+// then Europe's, then any
+std::string find_cht(const std::string& game, const std::string& dir, char header_region = 0);
 
 }  // namespace bananads

@@ -62,6 +62,8 @@ typedef struct {
     const char* (*cheat_name)(void* ctx, int i);
     int (*cheat_get)(void* ctx, int i);
     void (*cheat_set)(void* ctx, int i, int on);
+    // the file the cheats came from, its name alone ("Game (Japan).cht"; "" or unset: not shown), BananaLinux #301
+    const char* (*cheat_source)(void* ctx);
 } bmenu_host;
 
 void bmenu_init(const bmenu_host* host);  // once, before the first bmenu_run

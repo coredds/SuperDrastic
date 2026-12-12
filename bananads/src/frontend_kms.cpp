@@ -1917,6 +1917,11 @@ static void mh_cheat_set(void*, int i, int on) {
     if (g_cheat_emu) g_cheat_emu->set_cheats(g_cheats.list());
     Log(LogLevel::Info, "[cheats] %s: %s\n", mh_cheat_name(nullptr, i), on ? "on" : "off");
 }
+static const char* mh_cheat_source(void*) {
+    const std::string& s = g_cheats.source();
+    const size_t slash = s.find_last_of('/');
+    return s.c_str() + (slash == std::string::npos ? 0 : slash + 1);
+}
 static void mh_log(void*, const char* line) { Log(LogLevel::Info, "%s", line); }
 
 // ---- the frontend ---------------------------------------------------------------------------------------------
@@ -1943,11 +1948,14 @@ int run_kms(Emu& emu, const Config& cfg) {
     // the cheats (the card's .mch, else RetroArch's .cht for the game: a scan of the ~4200 files of the collection and
     // a parse) read on a thread of their own while the panels open: ~50 ms on the game's way to its first picture
     // otherwise. Taken (joined) where the menu gets them, before the emulator's thread starts.
-    std::thread cheats_load([&emu, &cfg] {
+    // the region of the cart's game code for a name without a region tag (an Undub: BananaLinux #301)
+    const char header_region = emu.region_letter();
+    std::thread cheats_load([&emu, &cfg, header_region] {
         const char* data = getenv("BANANADS_DATA");
         g_cheats.load(emu.game(), cfg.str("cheats.dir", std::string(data && *data ? data : "/data/bananads") + "/cheats"),
                       {cfg.str("cheats.retroarch_dir", "/data/retroarch/retroarch/cheats/Nintendo - Nintendo DS"),
-                       cfg.str("cheats.system_dir", "/usr/share/libretro/cheats/Nintendo - Nintendo DS")});
+                       cfg.str("cheats.system_dir", "/usr/share/libretro/cheats/Nintendo - Nintendo DS")},
+                      header_region);
     });
     struct CheatsJoin {
         std::thread& t;
@@ -2126,6 +2134,7 @@ int run_kms(Emu& emu, const Config& cfg) {
         h.cheat_name = mh_cheat_name;
         h.cheat_get = mh_cheat_get;
         h.cheat_set = mh_cheat_set;
+        h.cheat_source = mh_cheat_source;
         start_mark("menu options");
         bmenu_init(&h);
         start_mark("menu init");
