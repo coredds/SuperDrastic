@@ -4,13 +4,16 @@ Date: Sat, 12 Dec 2026 00:19:34 -0300
 Subject: [PATCH] ARMJIT_A64: a condition-failed instruction with regular
  cycles charges them
 
+BananaDS's own fix: it is not from upstream melonDS, nor from onnie81's arm64-jit-branch-cycles branch (melonDS
+#2813). melonDS's x64 JIT has the same behaviour (Comp_AddCycles_C's runtime ADD on the passing way, no failed way
+for regular cycles). To be reported upstream.
+
 ARMv5/ARMv4::Execute charge AddCycles_C for an ARM instruction whose condition fails. The JIT added a
 conditional instruction's code cycles (Comp_AddCycles_C) with an ADD on the way it passed, and CompileBlock gives
 the failed way cycles of its own (Comp_AddCycles_C(true)) only when the instruction's are irregular: a
-conditional MOV, ADD, CMP, MRS... whose condition failed charged nothing. melonDS's x64 backend does the same;
-melonDS #2813's fixes (patches 0450-0453) leave it. bananads-jitcycles (SuperDrastic bananads/tools/jitcycles.cpp)
-showed it after them: MOVEQ/ADDEQ/ADDSEQ failing, 1 cycle short in ITCM and the ARM7's WRAM, 2 in the ARM7's main
-RAM, 18 in the ARM9's.
+conditional MOV, ADD, CMP, MRS... whose condition failed charged nothing. melonDS #2813's fixes (patches 0450-0453)
+leave it. bananads-jitcycles (SuperDrastic bananads/tools/jitcycles.cpp) showed it after them: MOVEQ/ADDEQ/ADDSEQ
+failing, 1 cycle short in ITCM and the ARM7's WRAM, 2 in the ARM7's main RAM, 18 in the ARM9's.
 
 Comp_AddCycles_C(false) now adds them to the block's constant cycles for a conditional instruction too (they are
 its cost both ways) and says so (CyclesCBothWays); the failed way's Comp_AddCycles_C(true) is left out for such an
