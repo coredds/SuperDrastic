@@ -1,5 +1,6 @@
 // Host tests for BananaDS's own parts (no ROM needed): settings, the Wi-Fi DNS bridge, the MAC, the mic gate.
 // Built and run by CMake's `ctest` (or ./bananads-tests).
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -8,6 +9,7 @@
 
 #include "config.h"
 #include "ffspeed.h"
+#include "frontend/mic_blow.h"  // melonDS's blow recording (its tree, as fetched or given by BANANADS_MELONDS_DIR)
 #include "mic.h"
 #include "wifi.h"
 
@@ -218,6 +220,74 @@ static void test_mic() {
     }
 }
 
+// Everything a Mic gives after blow(ms), read in emulator-sized pieces.
+static std::vector<int16_t> blow_samples(Mic& m, int ms) {
+    m.blow(ms);
+    std::vector<int16_t> all, got(800);
+    for (int n; (n = m.read(got.data(), (int)got.size())) > 0;) all.insert(all.end(), got.begin(), got.begin() + n);
+    return all;
+}
+
+// BananaLinux #319: the menu's Blow was low-passed noise peaking at about half of full scale, and games that look for
+// near-full-scale samples didn't take it for a blow. It is now melonDS's own recording (mic_blow.h, ~0.94 s), looped.
+static void test_blow() {
+    const int len = (int)(sizeof(mic_blow) / sizeof(mic_blow[0]));
+    int own_step = 0;  // the recording's own largest step from one sample to the next
+    for (int i = 1; i < len; i++) own_step = std::max(own_step, std::abs(mic_blow[i] - mic_blow[i - 1]));
+    {
+        Mic m;
+        auto s = blow_samples(m, 500);
+        CHECK(std::abs((int)s.size() - (int)(500 * Mic::kDSRate / 1000)) < 2);
+        int peak = 0, same = 0;
+        for (int v : s) peak = std::max(peak, std::abs(v));
+        CHECK(peak >= 0.95 * 32767);
+        for (size_t i = 0; i < s.size() && i < (size_t)len; i++) same += s[i] == mic_blow[i];
+        CHECK(same == (int)std::min(s.size(), (size_t)len));  // the recording, sample for sample
+    }
+    {
+        Mic m;  // held longer than the recording: it loops, with no click at the seam
+        auto s = blow_samples(m, 2000);
+        CHECK(std::abs((int)s.size() - (int)(2000 * Mic::kDSRate / 1000)) < 2);
+        CHECK((int)s.size() > len);
+        int same = 0, step = 0;
+        for (size_t i = 0; i < s.size(); i++) same += s[i] == mic_blow[i % len];
+        CHECK(same == (int)s.size());
+        for (size_t i = 1; i < s.size(); i++) step = std::max(step, std::abs(s[i] - s[i - 1]));
+        CHECK(step <= own_step);
+    }
+    {
+        Mic m;  // a short tap still sounds, and the next blow starts the recording again
+        auto s = blow_samples(m, 30);
+        CHECK(std::abs((int)s.size() - (int)(30 * Mic::kDSRate / 1000)) < 2);
+        int loud = 0;
+        for (int v : s) loud += std::abs(v) > 16000;
+        CHECK(loud > (int)s.size() / 4);
+        auto t = blow_samples(m, 30);
+        CHECK(!t.empty() && t == s);
+    }
+    {
+        // over what the mic has, clipped: the same mic into two Mics, one of them blowing
+        MicTuning tune;
+        tune.threshold = 0;  // gate off: the mic's samples reach the game
+        Mic a(tune), b(tune);
+        std::vector<int16_t> in(1024), ga(4096), gb(4096);
+        for (size_t i = 0; i < in.size(); i++) in[i] = (int16_t)(3000 * std::sin(2 * M_PI * 400 * i / 44100.0));
+        a.push(in.data(), (int)in.size(), 44100);
+        b.push(in.data(), (int)in.size(), 44100);
+        b.blow(1000);
+        int na = a.read(ga.data(), (int)ga.size()), nb = b.read(gb.data(), (int)gb.size());
+        CHECK(na > 0 && nb >= na);  // (a blow fills the whole read, past what the mic has)
+        int added = 0, heard = 0;
+        for (int i = 0; i < nb; i++) {
+            int mic = i < na ? ga[i] : 0;
+            added += gb[i] == (int16_t)std::max(-32768, std::min(32767, mic + mic_blow[i]));
+            heard += mic != 0;
+        }
+        CHECK(heard > 0);
+        CHECK(added == nb);
+    }
+}
+
 // kms.ff_speed as the in-game menu saves it ("max" for Max) and as numbers (BananaLinux: Max came back as 2x)
 static void test_ff_speed() {
     CHECK(ff_speed_of("max") == 99);
@@ -234,6 +304,7 @@ int main() {
     test_wifi_names();
     test_dns_frames();
     test_mic();
+    test_blow();
     test_ff_speed();
     if (fails) {
         fprintf(stderr, "%d check(s) failed\n", fails);

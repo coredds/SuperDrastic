@@ -4,6 +4,8 @@
 #include <chrono>
 #include <cmath>
 
+#include "frontend/mic_blow.h"  // melonDS's blow recording, from its tree (GPL-3.0-or-later, as BananaDS)
+
 namespace bananads {
 
 void Mic::set_tuning(const MicTuning& t) {
@@ -115,17 +117,21 @@ int Mic::read(int16_t* out, int max) {
             rd_ = (rd_ + 1) % ring_.size();
         }
     }
-    // A blow from the menu: low-passed noise at about half of full scale, over what the mic has.
+    // A blow from the menu, over what the mic has: melonDS's own recording (its frontend's mic_blow.h, ~0.94 s,
+    // mostly at full scale), looped for as long as the blow lasts. melonDS gives it to the DS sample for sample, as
+    // read at kDSRate, and so does this. It was low-passed noise peaking at about half of full scale, which games
+    // that look for near-full-scale samples didn't take for a blow (BananaLinux #319).
     int left = blow_left_.load();
     if (left > 0) {
+        constexpr int len = (int)(sizeof(mic_blow) / sizeof(mic_blow[0]));
+        int pos = blow_pos_.load() % len;
         int n = std::max(got, std::min(max, left));
         for (int i = 0; i < n; i++) {
-            noise_ = noise_ * 1664525u + 1013904223u;
-            double w = (int32_t)noise_ / 2147483648.0;
-            noise_lp_ += 0.3 * (w - noise_lp_);
-            double s = (i < got ? out[i] : 0) + noise_lp_ * 20000.0;
-            out[i] = (int16_t)std::clamp(s, -32768.0, 32767.0);
+            int s = (i < got ? out[i] : 0) + mic_blow[pos];
+            out[i] = (int16_t)std::clamp(s, -32768, 32767);
+            if (++pos == len) pos = 0;
         }
+        blow_pos_.store(pos);
         blow_left_.store(std::max(0, left - n));
         got = n;
     }
