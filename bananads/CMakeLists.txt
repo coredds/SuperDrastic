@@ -335,6 +335,13 @@ target_link_libraries(bananads-menu-cjk-test PRIVATE pthread m)
 add_test(NAME menu-cjk COMMAND bananads-menu-cjk-test)
 set_tests_properties(menu-cjk PROPERTIES SKIP_RETURN_CODE 77)
 
+# The shaders made for whole DS pixels are sampled nearest (tests/shader_filter_test.c, BananaLinux #114, #315).
+if(DRM_FOUND AND BANANADS_KMS)
+    add_executable(bananads-shader-filter-test tests/shader_filter_test.c src/shader.c)
+    target_link_libraries(bananads-shader-filter-test PRIVATE PkgConfig::DRM ${CMAKE_DL_LIBS})
+    add_test(NAME shader-filter COMMAND bananads-shader-filter-test)
+endif()
+
 # BananaJIT's encoder against LLVM's assembler (runs on any host: it only encodes).
 add_executable(bananads-jit-encodings tests/jit_encodings.cpp)
 target_include_directories(bananads-jit-encodings PRIVATE jit)

@@ -154,16 +154,28 @@ static char *slurp(const char *path, size_t *n) {
     if (b) { b[len] = 0; *n = len; }
     return b;
 }
-/* ROCKNIX's built-ins, recognised in libdrastouch.so by what they contain (strings are NUL-separated) */
+/* ROCKNIX's built-ins, recognised in libdrastouch.so by what they contain (strings are NUL-separated). nearest: an
+ * LCD look drawn over whole DS pixels, which GL_LINEAR blurred under its grid (BananaLinux #114, #315); its source
+ * has no "dsflip-filter: nearest" line to say so */
+static const struct { const char *name, *has, *hasnt; int nearest; } sig[] = {
+    { "sharp-shimmerless", "pixel_tl", 0, 0 },
+    { "lcd1x-nds-color", "vec3(1.91)", 0, 1 },
+    { "lcd3x", "col_r", "1.91", 1 },
+    { "scanlines", "float scan", 0, 0 },
+    { "quilez", "15.0", 0, 0 },
+    { "sharp-bilinear", "region_range", "gl_FragCoord", 0 },
+};
+/* the same looks as files in SuperDrastic's shader folder (BananaOS has no libdrastouch.so): libretro's lcd1x,
+ * lcd1x_nds and nds-color (their presets ask for filter_linear = false) and DraStic's lcd1x (#315) */
+static const char *nearest_files[] = { "lcd1x", "lcd1x-nds", "nds-color", "drastic-lcd1x", "drastic-lcd1x-nds-color" };
+int shader_builtin_nearest(const char *name) {
+    for (size_t i = 0; i < sizeof sig / sizeof sig[0]; i++)
+        if (!strcmp(name, sig[i].name)) return sig[i].nearest;
+    for (size_t i = 0; i < sizeof nearest_files / sizeof nearest_files[0]; i++)
+        if (!strcmp(name, nearest_files[i])) return 1;
+    return 0;
+}
 static char *drastouch_source(const char *name, int vertex) {
-    static const struct { const char *name, *has, *hasnt; } sig[] = {
-        { "sharp-shimmerless", "pixel_tl", 0 },
-        { "lcd1x-nds-color", "vec3(1.91)", 0 },
-        { "lcd3x", "col_r", "1.91" },
-        { "scanlines", "float scan", 0 },
-        { "quilez", "15.0", 0 },
-        { "sharp-bilinear", "region_range", "gl_FragCoord" },
-    };
     const char *has = vertex ? "attribute vec2 a_position" : 0, *hasnt = 0;
     for (size_t i = 0; !vertex && i < sizeof sig / sizeof sig[0]; i++)
         if (!strcmp(name, sig[i].name)) { has = sig[i].has; hasnt = sig[i].hasnt; }
@@ -412,6 +424,7 @@ int shader_init(int fd, const char *name) {
                     : "#define SWIZ(c) (c)\nuniform highp float dsf_fch;\n"
                       "#define dsf_FragCoord() vec4(gl_FragCoord.x, dsf_fch - gl_FragCoord.y, gl_FragCoord.zw)\n";
     sprog np = make_prog(vs ? vs : default_vs, pre, ffs);
+    if (shader_builtin_nearest(name)) np.nearest = 1;
     /* a faster built-in twin of this shader (shader_fast): used only once a self-test on the GPU has drawn the same
      * test picture through both, byte for byte, at the frames' sizes (see fast_check) */
     sprog nf[NFAST] = {{0}};
@@ -427,8 +440,8 @@ int shader_init(int fd, const char *name) {
     fast_ok = 0; fast_w = fast_h = fast_dw = fast_dh = 0; nseen = 0;
     cur_prog = 0; use(&slow);
     glDisable(GL_BLEND); glDisable(GL_DITHER);
-    SLOG("[shader] \"%s\" from %s, EGL %d.%d (%s%s, %s display)%s\n", name, from, maj, min, *dir ? dir : "system ", "libEGL", how,
-         nfast ? "; faster built-in twins, checked at the first frame" : "");
+    SLOG("[shader] \"%s\" from %s, EGL %d.%d (%s%s, %s display), %s filter%s\n", name, from, maj, min, *dir ? dir : "system ", "libEGL", how,
+         slow.nearest ? "nearest" : "linear", nfast ? "; faster built-in twins, checked at the first frame" : "");
     return 1;
 }
 
