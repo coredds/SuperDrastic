@@ -205,8 +205,10 @@ passing and failing, compiled one way and run the other (a followed branch's oth
 operands of each width; Thumb MUL on both CPUs; in the ARM9's ITCM and main RAM and the ARM7's main RAM and WRAM.
 `bananads-jitcycles [--frames N] [--set K=V]... [--show N] rom.nds` prints `group G (...) mismatches X / N` and
 `mismatches X / N`, exit 0 when X is 0. Before patches 0451-0454 (melonDS #2813's other three fixes, and one #2813
-left: a failed condition charged nothing for a regular instruction) it found 329 of 732 on Platinum, Spirit Tracks,
-Black 2, Mario Kart DS and the stress ROM; with them, 0. ctest runs both checks on the stress ROM (under qemu-aarch64
+left: a failed condition charged nothing for a regular instruction) it found 389 of 948 on Platinum, Spirit Tracks,
+Black 2 and the stress ROM; with them, 0 (`docs/superpowers/results/2026-12-2813.md`). A group reads the flags after a
+multiply: patch 0452 counts with a CMP, which writes the host's NZCV where patches 0002 and 0007 keep the guest's
+flags. ctest runs both checks on the stress ROM (under qemu-aarch64
 when cross-compiled; skipped without it or the ROM).
 
 ## Where JIT work can make BananaDS faster (for milestone B)

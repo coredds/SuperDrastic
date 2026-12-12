@@ -5,7 +5,8 @@
 // whether it ran or not (group 1); the ARM7's multiplies added the code cycles twice and the multiplier's width never
 // (group 2); a Thumb MUL charged its code cycles twice (group 3). Group 4 is one #2813 left (in both of melonDS's
 // JITs): a conditional instruction whose cycles are the same either way charged them only when its condition passed
-// (BananaDS patch 0454).
+// (BananaDS patch 0454). Group 5 reads the flags after a multiply (group 2's fix counts with a CMP, which writes the
+// host's NZCV, where BananaDS keeps the guest's flags).
 //
 //   bananads-jitcycles [--frames N] [--set K=V]... [--show N] rom.nds
 //     --frames N   frames the game runs first, with the JIT (default 600): the CPUs' timing tables, ITCM size and
@@ -68,11 +69,12 @@ extern "C" uint64_t melonds_jit_link[2];
 
 namespace {
 
-enum { G_CONTROL, G_COND, G_MUL, G_TMUL, G_REGCOND, G_COUNT };
+enum { G_CONTROL, G_COND, G_MUL, G_TMUL, G_REGCOND, G_MULFLAGS, G_COUNT };
 const char* const kGroupName[G_COUNT] = {"0 (control: unconditional, no multiply)",
                                          "1 (conditions, forceNonConstant: 4cc1148813)",
                                          "2 (multiplies: 68eab0cdf3)", "3 (Thumb MUL: 15cdb1eb0c)",
-                                         "4 (regular-cycle conditions: BananaDS patch 0454)"};
+                                         "4 (regular-cycle conditions: BananaDS patch 0454)",
+                                         "5 (flags read after a multiply: 68eab0cdf3's CMP)"};
 
 struct Case {
     const char* name;
@@ -145,6 +147,30 @@ std::vector<Case> cases() {
     v.push_back({"Thumb MUL r0, r1", G_TMUL, true, {{0, 0x4348}, {2, 0xE7FD}}, 0, false, false, 0, kWidths});
     v.push_back({"Thumb MUL r0, r1 (at +2)", G_TMUL, true, {{0, 0x46C0}, {2, 0x4348}, {4, 0xE7FC}}, 0, false, false, 0,
                  {0x00000012, 0x00123456, 0x80000000}});
+    // group 5: an instruction reading the flags after a multiply. 68eab0cdf3 counts the ARM7's multiplier width with
+    // a CMP, which writes the host's NZCV, where patch 0002 keeps the guest's flags to branch on and patch 0007
+    // (LAZYFLAGS) keeps them pending. MOVNE r5, #1 after a MULEQ must see the flags as before it (Z set: the MUL
+    // runs, the MOV doesn't; Z clear: the other way); after a CMP in the block, its flags; after a MULS, the MUL's.
+    // Then a B back (from +8: EAFFFFFC; from +0xC: EAFFFFFB). (No carry set before an ARM7 multiply: see above.)
+    const std::vector<uint32_t> two = {0x00000012, 0x12345678};
+    for (auto [name, op] : std::vector<std::pair<const char*, uint32_t>>{
+             {"MULEQ r0, r4, r3; MOVNE r5, #1", 0x00000394}, {"MLAEQ r0, r4, r3, r2; MOVNE r5, #1", 0x00202394},
+             {"UMULLEQ r0, r6, r4, r3; MOVNE r5, #1", 0x00860394}, {"SMLALEQ r0, r6, r4, r3; MOVNE r5, #1", 0x00E60394}})
+        v.push_back({name, G_MULFLAGS, false, {{0, op}, {4, 0x13A05001}, {8, 0xEAFFFFFC}}, 0, true, true, 3, two});
+    v.push_back({"MULSEQ r0, r4, r3; MOVNE r5, #1", G_MULFLAGS, false, {{0, 0x00100394}, {4, 0x13A05001},
+                 {8, 0xEAFFFFFC}}, 0, true, true, 3, {0x00000012, 0x00000000, 0x80000000}});
+    // CMP r2, r2 sets Z (and C: no ARM7 multiply follows it unconditionally); CMP r2, r6 clears Z and C
+    v.push_back({"CMP r2, r2; MULEQ r0, r4, r3; MOVNE r5, #1", G_MULFLAGS, false, {{0, 0xE1520002}, {4, 0x00000394},
+                 {8, 0x13A05001}, {0xC, 0xEAFFFFFB}}, 0, false, false, 3, two});
+    v.push_back({"CMP r2, r6; MULEQ r0, r4, r3; MOVNE r5, #1", G_MULFLAGS, false, {{0, 0xE1520006}, {4, 0x00000394},
+                 {8, 0x13A05001}, {0xC, 0xEAFFFFFB}}, 0, false, false, 3, two});
+    v.push_back({"CMP r2, r6; MUL r0, r4, r3; MOVNE r5, #1", G_MULFLAGS, false, {{0, 0xE1520006}, {4, 0xE0000394},
+                 {8, 0x13A05001}, {0xC, 0xEAFFFFFB}}, 0, false, false, 3, two});
+    v.push_back({"CMP r2, r6; UMLAL r0, r6, r4, r3; MOVNE r5, #1", G_MULFLAGS, false, {{0, 0xE1520006},
+                 {4, 0xE0A60394}, {8, 0x13A05001}, {0xC, 0xEAFFFFFB}}, 0, false, false, 3, two});
+    // Thumb: CMP r2, r6; MUL r0, r1 (sets N and Z); BNE +0x10 (B back there); B back
+    v.push_back({"Thumb CMP r2, r6; MUL r0, r1; BNE", G_MULFLAGS, true, {{0, 0x42B2}, {2, 0x4348}, {4, 0xD104},
+                 {6, 0xE7FB}, {0x10, 0xE7F6}}, 0, false, false, 0, {0x00000012, 0x00000000}});
     return v;
 }
 
