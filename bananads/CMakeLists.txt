@@ -327,6 +327,13 @@ target_link_libraries(bananads-menu-sounds-test PRIVATE pthread m)
 add_test(NAME menu-sounds COMMAND bananads-menu-sounds-test)
 set_tests_properties(menu-sounds PROPERTIES SKIP_RETURN_CODE 77)
 
+# The in-game Microphone page names BananaOS's five Mic sensitivity steps and keeps their red line on the meter
+# (tests/menu_mic_test.c, BananaLinux #441).
+add_executable(bananads-menu-mic-test tests/menu_mic_test.c src/menu.c src/lang.c)
+target_include_directories(bananads-menu-mic-test PRIVATE src)
+target_link_libraries(bananads-menu-mic-test PRIVATE pthread m)
+add_test(NAME menu-mic COMMAND bananads-menu-mic-test)
+
 # The in-game menu draws a Korean (or Chinese, Japanese) game name from the CJK pixel font with no language picked
 # (tests/menu_cjk_test.c, BananaLinux #349). Fonts: $BANANA_RNDS_FONTS (BananaLinux's ui/assets/rnds/fonts); 77 without.
 add_executable(bananads-menu-cjk-test tests/menu_cjk_test.c src/lang.c)

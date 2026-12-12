@@ -83,6 +83,10 @@ void bmenu_popup(const char* line1, const char* line2, int ms);
 // the game's name as the menu shows it (the gamelist's, else the file's), for the frontend's pop-ups; looked up at the
 // first call (not while the menu is open on another thread)
 const char* bmenu_game(void);
+// the Microphone page's name for a mic.threshold ("high" ... "blow only"), and where its meter ends for a red line at
+// that level (above the room's noise, full scale 1)
+const char* bmenu_mic_sensitivity(float threshold);
+float bmenu_mic_meter_top(float line);
 
 #ifdef __cplusplus
 }

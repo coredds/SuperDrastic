@@ -26,7 +26,9 @@ struct MicTuning {
     // -40 dBFS, which the gate's bar never let through (BananaOS #14: Nintendogs heard no voice, only blows).
     // melonDS Android multiplies its device mic by 10 the same way. 1 = the mic as it is.
     double gain = 10.0;
-    double threshold = 0.05;     // mic.threshold: above the floor, full scale = 1 (Settings: high 0.02, medium 0.05, low 0.15)
+    // mic.threshold: above the floor, full scale = 1, after the gain (Settings: high 0.02, medium 0.05, low 0.15, lower 0.5,
+    // blow only 1.5; the last two for an RG DS, whose button clicks got through at low, BananaLinux #441)
+    double threshold = 0.05;
     double gate_k = 3.0;         // mic.gate: 0 turns the echo gate off
     double coupling_max = 4.0;   // mic.coupling_max
     int hold_ms = 120;           // mic.hold_ms

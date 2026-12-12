@@ -376,6 +376,15 @@ static void game_info(void) {
 }
 static void slot_path(int n, char *out, size_t sz) { H.state_file(H.ctx, n + 1, out, (int)sz); }
 const char *bmenu_game(void) { if (!gbase[0]) game_info(); return gtitle; }
+/* BananaOS's Mic sensitivity steps: high 0.02, medium 0.05, low 0.15, lower 0.5, blow only 1.5 (the last two since
+ * BananaLinux #441: the mic is multiplied by 10, and on an RG DS button clicks got through at low, which this page
+ * called everything from 0.1 up); a value between two (typed by hand) gets the nearer one's name, on a log scale */
+const char *bmenu_mic_sensitivity(float th) {
+    return th < 0.035f ? "high" : th < 0.1f ? "medium" : th < 0.27f ? "low" : th < 0.87f ? "lower" : "blow only";
+}
+/* the meter ends at 0.4 for the first three steps; past that the line would sit at its far end (and no segment turn
+ * cyan), so the scale grows to keep the line about four fifths of the way across */
+float bmenu_mic_meter_top(float line) { return line * 1.6f > 0.4f ? line * 1.6f : 0.4f; }
 
 /* a savestate's picture: BananaDS's <state>.pic beside it, both screens 256x384 XRGB8888 (top over bottom), as RGB565
  * (what draw_pic takes): *rows 384, or 192 for a picture of the top screen alone; or 0 */
@@ -1058,7 +1067,8 @@ static void draw_bottom(void) {
         rrect(c, x1 - S(20) - (int)sw, y0 + S(16), x1 - S(20), y0 + S(16) + S(30), S(6), heard ? C_CYAN : C_LINE, 1.0f);
         text(c, &F_MED, stt, x1 - S(20) - sw / 2, y0 + S(21), S(17), heard ? C_DARK : C_LIGHT, 0, 1);
         /* the meter: 24 segments on a square-root scale (a quiet room still moves it), the line, the recent peak */
-        #define MAPV(v) (sqrtf(fminf(fmaxf((v) / 0.4f, 0.0f), 1.0f)))   /* square root: small sounds still show */
+        float mtop = bmenu_mic_meter_top(line);
+        #define MAPV(v) (sqrtf(fminf(fmaxf((v) / mtop, 0.0f), 1.0f)))   /* square root: small sounds still show */
         int mx0 = x0 + S(22), mx1 = x1 - S(22), my0 = y0 + S(72), my1 = my0 + S(56), nseg = 24, gap = S(4);
         float segw = (float)(mx1 - mx0 - (nseg - 1) * gap) / nseg;
         int lit = (int)lroundf(MAPV(shown) * nseg);
@@ -1074,7 +1084,7 @@ static void draw_bottom(void) {
         #undef QUIET
         char l1[200], l2[200], msg[240];
         if (th > 0) snprintf(msg, sizeof msg, "The game hears a word or a blow past the red line (sensitivity: %s).",
-                             th < 0.035f ? "high" : th < 0.1f ? "medium" : "low");
+                             bmenu_mic_sensitivity(th));
         else snprintf(msg, sizeof msg, "The microphone's gate is off, so the game hears everything it picks up.");
         int n = wrap2(&F_REG, msg, S(16), x1 - x0 - S(44), l1, l2, sizeof l1, 1);
         text(c, &F_REG, l1, x0 + S(22), my1 + S(26), S(16), C_BODY, x1 - x0 - S(44), 0);
