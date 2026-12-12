@@ -299,6 +299,12 @@ target_include_directories(bananads-tests PRIVATE src)
 target_link_libraries(bananads-tests PRIVATE core bananads-net pthread ${CMAKE_DL_LIBS})
 add_test(NAME host COMMAND bananads-tests)
 
+# Which RetroArch .cht a game gets: its name's region, else its header's (tests/cheats_test.cpp, BananaLinux #301).
+add_executable(bananads-cheats-test tests/cheats_test.cpp src/cheats.cpp src/config.cpp src/emu.cpp src/prof.cpp src/platform.cpp src/mic.cpp src/wifi.cpp)
+target_include_directories(bananads-cheats-test PRIVATE src)
+target_link_libraries(bananads-cheats-test PRIVATE core bananads-net pthread ${CMAKE_DL_LIBS})
+add_test(NAME cheats COMMAND bananads-cheats-test)
+
 # The CPU governor against a simulated game on a made-up cpufreq folder (tests/cpugov_test.cpp, ~90 s).
 add_executable(bananads-cpugov-test tests/cpugov_test.cpp src/cpugov.cpp src/config.cpp src/emu.cpp src/prof.cpp src/platform.cpp src/mic.cpp src/wifi.cpp)
 target_include_directories(bananads-cpugov-test PRIVATE src)
@@ -326,6 +332,13 @@ target_include_directories(bananads-menu-sounds-test PRIVATE src)
 target_link_libraries(bananads-menu-sounds-test PRIVATE pthread m)
 add_test(NAME menu-sounds COMMAND bananads-menu-sounds-test)
 set_tests_properties(menu-sounds PROPERTIES SKIP_RETURN_CODE 77)
+
+# The Cheats page names the file its codes came from (tests/menu_cheats_test.c, BananaLinux #301).
+add_executable(bananads-menu-cheats-test tests/menu_cheats_test.c src/menu.c src/lang.c)
+target_include_directories(bananads-menu-cheats-test PRIVATE src)
+target_link_libraries(bananads-menu-cheats-test PRIVATE pthread m)
+add_test(NAME menu-cheats COMMAND bananads-menu-cheats-test)
+set_tests_properties(menu-cheats PROPERTIES SKIP_RETURN_CODE 77)
 
 # The in-game menu draws a Korean (or Chinese, Japanese) game name from the CJK pixel font with no language picked
 # (tests/menu_cjk_test.c, BananaLinux #349). Fonts: $BANANA_RNDS_FONTS (BananaLinux's ui/assets/rnds/fonts); 77 without.

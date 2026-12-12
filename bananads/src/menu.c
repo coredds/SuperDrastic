@@ -1024,6 +1024,14 @@ static void draw_bottom(void) {
                 fill(c, gx1 + S(6), t0, gx1 + S(10), t0 + th, C_GREY, 1.0f);
             }
             text(c, &F_REG, "Up / down to pick, L / R a page; some games need a restart for a code to work", gx0 + S(4), y + S(4), S(15), C_GREY, gx1 - gx0, 0);
+            /* the file the codes came from: a game of another region than the file's gets codes that do nothing
+             * (BananaLinux #301), and this says which one it was */
+            const char *from = H.cheat_source ? H.cheat_source(H.ctx) : "";
+            if (from && *from) {
+                float lw = text_w(&F_REG, "Codes from", S(15), 99) + S(6);
+                text(c, &F_REG, "Codes from", gx0 + S(4), y + S(26), S(15), C_GREY, 0, 0);
+                text_raw(c, &F_REG, from, gx0 + S(4) + lw, y + S(26), S(15), C_BODY, gx1 - gx0 - S(4) - lw, 0);
+            }
         }
     }
     else if (s == SC_KEYS) {

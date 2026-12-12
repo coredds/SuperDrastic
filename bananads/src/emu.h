@@ -129,6 +129,7 @@ public:
     const uint8_t* dtcm() const;          // the ARM9's 16 KB data TCM (RetroAchievements reads it)
     const std::string& rom_path() const { return rom_path_; }
     const std::string& game() const { return game_; }
+    char region_letter() const;  // the last letter of the cart's game code (AMCE: E, the USA); 0 without a cart
     void set_cheats(std::vector<melonDS::ARCode> codes);  // the Action Replay codes melonDS runs each frame (cheats.h)
     uint32_t main_ram_size() const;
     void cpu_regs(int cpu, uint32_t r[17]) const;  // cpu 0 = ARM9, 1 = ARM7; r[16] = CPSR

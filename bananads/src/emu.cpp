@@ -1489,6 +1489,10 @@ bool Emu::run_ahead(int n, const std::function<void()>& before_last, const std::
 }
 
 void Emu::set_cheats(std::vector<melonDS::ARCode> codes) { nds_->AREngine.Cheats = std::move(codes); }
+char Emu::region_letter() const {
+    const NDSCart::CartCommon* cart = nds_ ? nds_->NDSCartSlot.GetCart() : nullptr;
+    return cart ? cart->GetHeader().GameCode[3] : 0;
+}
 void Emu::set_keys(uint32_t pressed) { nds_->SetKeyMask(~pressed & 0xFFF); }
 void Emu::set_lid(bool closed) { lid_closed_ = closed; nds_->SetLidClosed(closed); }
 void Emu::touch(int x, int y) {

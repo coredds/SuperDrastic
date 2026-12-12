@@ -8,7 +8,9 @@
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
+#include <iterator>
 #include <map>
+#include <string_view>
 #include "Platform.h"
 
 using melonDS::Platform::Log;
@@ -75,11 +77,69 @@ static std::vector<melonDS::ARCode> read_cht(const std::string& path) {
     return codes;
 }
 
-// RetroArch's file for the game: the same name, else the same name without regions (the USA's first, then Europe's)
-static std::string find_cht(const std::string& game, const std::string& ra_dir) {
+// The recognized region tags used in libretro's DS filenames, including combined tags such as (USA, Europe).
+// (From BananaOS's patch 0012: a (Japan) or (Europe) ROM without a file of its exact name got the USA's, whose codes
+// don't work on it.)
+static constexpr std::string_view kRegions[] = {
+    "USA", "Europe", "Japan", "Korea", "Germany", "France", "Spain", "Italy",
+    "Netherlands", "China", "Australia", "Taiwan", "Canada", "Brazil", "World", "Asia", "Russia"
+};
+
+static uint32_t regions(std::string_view name) {
+    for (size_t start = name.find_first_of("(["); start != name.npos; start = name.find_first_of("([", start)) {
+        if (name[start] == '[') {
+            const size_t end = name.find(']', start + 1);
+            if (end == name.npos) break;
+            start = end + 1;
+            continue;
+        }
+        size_t end = name.find(')', ++start);
+        if (end == name.npos) break;
+        auto tag = name.substr(start, end - start);
+        uint32_t mask = 0;
+        while (!tag.empty()) {
+            size_t comma = tag.find(',');
+            auto key = tag.substr(0, comma);
+            key = key.substr(0, key.find_last_not_of(' ') + 1);
+            const auto found = std::find(std::begin(kRegions), std::end(kRegions), key);
+            if (found == std::end(kRegions)) {
+                mask = 0;
+                break;
+            }
+            mask |= uint32_t{1} << (found - std::begin(kRegions));
+            if (comma == tag.npos) break;
+            tag.remove_prefix(comma + 1);
+            tag.remove_prefix(std::min(tag.find_first_not_of(' '), tag.size()));
+            if (tag.empty()) mask = 0;
+        }
+        if (mask) return mask;
+        start = end + 1;
+    }
+    return 0;
+}
+
+// The region of the last letter of the ROM header's game code (0x0F), as a regions() mask; 0 for a letter of no one
+// region (homebrew's '#', 'O' international...). For a name without a region tag (an Undub, a hand-renamed ROM), #301.
+static uint32_t header_regions(char letter) {
+    static constexpr struct { char letter; std::string_view region; } map[] = {
+        {'E', "USA"}, {'P', "Europe"}, {'J', "Japan"}, {'K', "Korea"}, {'D', "Germany"}, {'F', "France"},
+        {'S', "Spain"}, {'I', "Italy"}, {'H', "Netherlands"}, {'C', "China"}, {'U', "Australia"},
+    };
+    for (const auto& m : map)
+        if (m.letter == letter)
+            return uint32_t{1} << (std::find(std::begin(kRegions), std::end(kRegions), m.region) - std::begin(kRegions));
+    return 0;
+}
+
+// RetroArch's file for the game (cheats.h): an exact filename first; then, with a region tag in the name, a file of
+// that region only (0012's rule); without one, a file of the header's region first, then the USA's, Europe's, any (a
+// game with no file of its header's region keeps the one it had before #301)
+std::string find_cht(const std::string& game, const std::string& ra_dir, char header_region) {
     DIR* d = opendir(ra_dir.c_str());
     if (!d) return "";
     const std::string want = plain(game);
+    const uint32_t wanted_regions = regions(game);
+    const uint32_t preferred = wanted_regions ? 0 : header_regions(header_region);
     std::string best;
     int best_rank = 99;
     while (dirent* de = readdir(d)) {
@@ -88,8 +148,17 @@ static std::string find_cht(const std::string& game, const std::string& ra_dir) 
         const std::string base = f.substr(0, f.size() - 4);
         int rank = 99;
         if (base == game) rank = 0;
-        else if (plain(base) == want)
-            rank = base.find("(USA") != std::string::npos ? 1 : base.find("(Europe") != std::string::npos ? 2 : 3;
+        else if (plain(base) == want) {
+            if (wanted_regions) {
+                const uint32_t have = regions(base);
+                if ((have & wanted_regions) != wanted_regions) continue;
+                rank = have == wanted_regions ? 1 : 2;
+            } else if (const uint32_t have = regions(base); preferred && (have & preferred) == preferred) {
+                rank = have == preferred ? 1 : 2;
+            } else {
+                rank = base.find("(USA") != std::string::npos ? 3 : base.find("(Europe") != std::string::npos ? 4 : 5;
+            }
+        }
         if (rank < best_rank || (rank == best_rank && f < best)) {
             best_rank = rank;
             best = f;
@@ -99,7 +168,8 @@ static std::string find_cht(const std::string& game, const std::string& ra_dir) 
     return best_rank < 99 ? ra_dir + "/" + best : "";
 }
 
-void Cheats::load(const std::string& game, const std::string& dir, const std::vector<std::string>& cht_dirs) {
+void Cheats::load(const std::string& game, const std::string& dir, const std::vector<std::string>& cht_dirs,
+                  char header_region) {
     codes_.clear();
     source_.clear();
     mch_ = dir + "/" + game + ".mch";
@@ -112,7 +182,7 @@ void Cheats::load(const std::string& game, const std::string& dir, const std::ve
     }
     for (const auto& d : cht_dirs) {  // (the card's first: a file of the user's wins over the installed one)
         if (!source_.empty()) break;
-        const std::string cht = find_cht(game, d);
+        const std::string cht = find_cht(game, d, header_region);
         if (!cht.empty()) {
             codes_ = read_cht(cht);
             source_ = cht;
