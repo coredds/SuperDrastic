@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Danele Murua <danele@onniehex.dev>
+Date: Tue, 1 Dec 2026 11:30:03 -0800
+Subject: [PATCH] ARM64 JIT: avoid double-counting code cycles for Thumb MUL
+
+T_Comp_ALU was calling Comp_AddCycles_C() for all non-shift ALU ops,
+including Thumb MUL (op 0xD), even though Comp_Mul_Mla already adds the
+code cycles alongside the multiply cost. That made Thumb MUL consistently
+1 fetch slower than the interpreter on both CPUs (caught while verifying
+ARM7 multiply timings with the test ROM).
+
+(melonDS #2813, ported onto BananaDS's patches)
+
+Ported from onnie81/melonDS arm64-jit-branch-cycles 15cdb1eb0c; it applies as it is (no BananaDS patch changes
+T_Comp_ALU's cycles). Checked with bananads-jitcycles: Thumb MUL on both CPUs, at a word's start and at +2, with
+Rd of each width the ARM7 counts.
+---
+ src/ARMJIT_A64/ARMJIT_ALU.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/ARMJIT_A64/ARMJIT_ALU.cpp b/src/ARMJIT_A64/ARMJIT_ALU.cpp
+index 7fad642..85a0eb4 100644
+--- a/src/ARMJIT_A64/ARMJIT_ALU.cpp
++++ b/src/ARMJIT_A64/ARMJIT_ALU.cpp
+@@ -900,7 +900,7 @@ void Compiler::T_Comp_ALU()
+     
+     if ((op >= 0x2 && op <= 0x4) || op == 0x7)
+         Comp_AddCycles_CI(1);
+-    else
++    else if (op != 0xD) // Comp_Mul_Mla already accounts for code cycles
+         Comp_AddCycles_C();
+ 
+     switch (op)
+-- 
+2.43.0
+
