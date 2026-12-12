@@ -23,11 +23,17 @@ jobs:
         run: |
           cmake -S bananads -B build-pc -DBANANADS_LAN=ON
           cmake --build build-pc -j"$(nproc)"
+      - name: "The stress ROMs (the host tests, the smoke tests and the #2813 checks run them)"
+        run: python3 stressrom/build.py
       - name: Host tests
-        run: ctest --test-dir build-pc --output-on-failure
+        run: |
+          set -o pipefail
+          ctest --test-dir build-pc --output-on-failure | tee ctest-pc.txt
+          # difftest's test skips (77) without the stress ROM and ctest stays green: the ROM is built above, so a
+          # skip here is a failure (BananaLinux #270)
+          grep -Eq ' difftest \.+ +Passed' ctest-pc.txt || { echo "difftest's test didn't run"; exit 1; }
       - name: Smoke test (the stress ROM, headless)
         run: |
-          python3 stressrom/build.py
           mkdir -p smoke
           ./build-pc/bananads --frontend headless --set headless.frames=600 --set headless.dump_dir=smoke \
             --set headless.dump_every=600 --set save.dir=smoke --set wifi.dns=off stressrom/out/dsstress-L5.nds \
@@ -59,8 +65,14 @@ jobs:
           qemu-aarch64 -L /usr/aarch64-linux-gnu build-a64/bananads-tests
           qemu-aarch64 -L /usr/aarch64-linux-gnu build-a64/bananads --frontend headless --set headless.frames=120 \
             --set save.dir=smoke --set wifi.dns=off stressrom/out/dsstress-L5.nds 2>&1 | grep '120 frames'
-      - name: melonDS's ARM64 JIT charges the interpreter's cycles (melonDS #2813; thunkcheck, jitcycles; qemu)
-        run: ctest --test-dir build-a64 -R '^(thunkcheck|jitcycles)$' --output-on-failure
+      - name: "melonDS's ARM64 JIT charges the interpreter's cycles (melonDS #2813; thunkcheck, jitcycles; qemu)"
+        run: |
+          set -o pipefail
+          ctest --test-dir build-a64 -R '^(thunkcheck|jitcycles)$' --no-tests=error --output-on-failure | tee ctest-a64.txt
+          # both skip (77) without qemu-aarch64 or the stress ROM and ctest stays green: here each must have run
+          for t in thunkcheck jitcycles; do
+            grep -Eq " $t \.+ +Passed" ctest-a64.txt || { echo "$t didn't run"; exit 1; }
+          done
       - name: BananaJIT (aarch64, qemu) gives the interpreter's pictures
         run: |
           PKG_CONFIG_LIBDIR=/nonexistent cmake -S bananads -B build-bj \
