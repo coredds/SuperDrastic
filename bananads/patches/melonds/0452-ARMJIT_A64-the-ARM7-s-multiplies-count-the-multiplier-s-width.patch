@@ -1,0 +1,96 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Danele Murua <danele@onniehex.dev>
+Date: Tue, 1 Dec 2026 09:07:38 -0800
+Subject: [PATCH] ARM64 JIT: fix ARM7 multiply cycle calculation
+
+Comp_AddCycles_CI(c, numI, shift) was adding the constant cycles
+twice and never adding the register operand numI at all.
+
+Fix that and compute the ARM7 data-dependent multiply cycles to match
+the interpreter: signed bit scan for MUL/MLA/SMULL/SMLAL, unsigned for
+UMULL/UMLAL, using Rd for Thumb MUL, with +1 for MLA and +2 for long
+multiplies.
+
+(melonDS #2813, ported onto BananaDS's patches)
+
+Ported from onnie81/melonDS arm64-jit-branch-cycles 68eab0cdf3. BananaDS's patch 0007 (DEAD) left out the
+CLS/CLZ before the ARM7's multiplies, since Comp_AddCycles_CI never read its result; the conflict was there, and
+that part of DEAD goes: the count is read now, so the bit scan is always emitted. The CMP in the count writes the
+host's NZCV: the emitter's hook (patch 0007, LAZYFLAGS) puts pending flags in RCPSR before it and ends the host
+flags' validity (patch 0002), as for any instruction that writes NZCV. W0 and W1 are scratch registers (guest
+registers live in w8-w15 and w19-w25). Checked with bananads-jitcycles: MUL, MULS, MLA, UMULL, UMLAL, SMULL,
+SMLAL and Thumb MUL with operands of each width the ARM7 counts, and conditional MLA/UMULL passing and failing.
+---
+ src/ARMJIT_A64/ARMJIT_ALU.cpp      | 31 ++++++++++++++++++++++++------
+ src/ARMJIT_A64/ARMJIT_Compiler.cpp |  2 +-
+ 2 files changed, 26 insertions(+), 7 deletions(-)
+
+diff --git a/src/ARMJIT_A64/ARMJIT_ALU.cpp b/src/ARMJIT_A64/ARMJIT_ALU.cpp
+index 113683b..7fad642 100644
+--- a/src/ARMJIT_A64/ARMJIT_ALU.cpp
++++ b/src/ARMJIT_A64/ARMJIT_ALU.cpp
+@@ -642,9 +642,21 @@ void Compiler::Comp_Mul_Mla(bool S, bool mla, ARM64Reg rd, ARM64Reg rm, ARM64Reg
+     }
+     else
+     {
+-        if (!OptDead)   // (Comp_AddCycles_CI ignores the register: its result was never used)
++        // Match interpreter early-termination count: highest significant bit index / 8
++        if (Thumb)
++        {
++            CLZ(W0, rm);
++            MOVI2R(W1, 31);
++        }
++        else
++        {
+             CLS(W0, rs);
+-        Comp_AddCycles_CI(mla ? 1 : 0, W0, ArithOption(W0, ST_LSR, 3));
++            MOVI2R(W1, 30);
++        }
++        CMP(W0, W1);
++        CSEL(W0, W1, W0, CC_HI);
++        SUB(W0, W1, W0);
++        Comp_AddCycles_CI(mla ? 2 : 1, W0, ArithOption(W0, ST_LSR, 3));
+     }
+ 
+     if (mla)
+@@ -676,13 +688,20 @@ void Compiler::A_Comp_Mul_Long()
+     }
+     else
+     {
+-        if (OptDead)
+-            ;   // (Comp_AddCycles_CI ignores the register: the count was never used)
+-        else if (sign)
++        if (sign)
++        {
+             CLS(W0, rs);
++            MOVI2R(W1, 30);
++        }
+         else
++        {
+             CLZ(W0, rs);
+-        Comp_AddCycles_CI(0, W0, ArithOption(W0, ST_LSR, 3));
++            MOVI2R(W1, 31);
++        }
++        CMP(W0, W1);
++        CSEL(W0, W1, W0, CC_HI);
++        SUB(W0, W1, W0);
++        Comp_AddCycles_CI(2, W0, ArithOption(W0, ST_LSR, 3));
+     }
+ 
+     if (add)
+diff --git a/src/ARMJIT_A64/ARMJIT_Compiler.cpp b/src/ARMJIT_A64/ARMJIT_Compiler.cpp
+index 90bad3e..9e65fdf 100644
+--- a/src/ARMJIT_A64/ARMJIT_Compiler.cpp
++++ b/src/ARMJIT_A64/ARMJIT_Compiler.cpp
+@@ -2401,7 +2401,7 @@ void Compiler::Comp_AddCycles_CI(u32 c, ARM64Reg numI, ArithOption shift)
+         NDS.ARM7MemTimings[CurInstr.CodeCycles][Thumb ? 0 : 2]
+         : ((R15 & 0x2) ? 0 : CurInstr.CodeCycles)) + c;
+ 
+-    ADD(RCycles, RCycles, cycles);
++    ADD(RCycles, RCycles, numI, shift);
+     if (Thumb || CurInstr.Cond() >= 0xE)
+         ConstantCycles += cycles;
+     else
+-- 
+2.43.0
+
