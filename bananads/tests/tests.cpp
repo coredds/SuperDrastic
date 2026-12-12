@@ -266,6 +266,24 @@ static void test_blow() {
         CHECK(!t.empty() && t == s);
     }
     {
+        // L3 let go (blow(0)) while the emulator's read() is in the middle of the blow: it stops there, rather than
+        // read() putting the rest of the minute back (BananaOS calls blow(60000) on L3's press)
+        Mic m;
+        std::vector<int16_t> got(800);
+        m.blow(60000);
+        m.on_blow_read = [](Mic& mm) { mm.blow(0); mm.on_blow_read = nullptr; };
+        CHECK(m.read(got.data(), (int)got.size()) == (int)got.size());  // (that read's samples are already out)
+        CHECK(m.read(got.data(), (int)got.size()) == 0);
+        // a new blow in the middle of a read is kept whole, from the recording's start
+        auto s = blow_samples(m, 30);
+        m.blow(60000);
+        m.on_blow_read = [](Mic& mm) { mm.blow(30); mm.on_blow_read = nullptr; };
+        CHECK(m.read(got.data(), (int)got.size()) == (int)got.size());
+        std::vector<int16_t> t;
+        for (int n; (n = m.read(got.data(), (int)got.size())) > 0;) t.insert(t.end(), got.begin(), got.begin() + n);
+        CHECK(!t.empty() && t == s);
+    }
+    {
         // over what the mic has, clipped: the same mic into two Mics, one of them blowing
         MicTuning tune;
         tune.threshold = 0;  // gate off: the mic's samples reach the game

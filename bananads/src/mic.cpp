@@ -121,18 +121,22 @@ int Mic::read(int16_t* out, int max) {
     // mostly at full scale), looped for as long as the blow lasts. melonDS gives it to the DS sample for sample, as
     // read at kDSRate, and so does this. It was low-passed noise peaking at about half of full scale, which games
     // that look for near-full-scale samples didn't take for a blow (BananaLinux #319).
-    int left = blow_left_.load();
+    uint64_t blow = blow_.load();
+    int left = (int32_t)(uint32_t)(blow >> 32);
     if (left > 0) {
         constexpr int len = (int)(sizeof(mic_blow) / sizeof(mic_blow[0]));
-        int pos = blow_pos_.load() % len;
+        int pos = (int)((uint32_t)blow % len);
         int n = std::max(got, std::min(max, left));
         for (int i = 0; i < n; i++) {
             int s = (i < got ? out[i] : 0) + mic_blow[pos];
             out[i] = (int16_t)std::clamp(s, -32768, 32767);
             if (++pos == len) pos = 0;
         }
-        blow_pos_.store(pos);
-        blow_left_.store(std::max(0, left - n));
+        if (on_blow_read) on_blow_read(*this);
+        // Stored back only if no blow() came meanwhile. BananaOS's L3 calls blow(60000) when pressed and blow(0)
+        // when let go: a plain store here could put back what a blow(0) had just cleared, and the game heard the
+        // blow for up to a minute after L3 was let go (BananaLinux #319).
+        blow_.compare_exchange_strong(blow, (uint64_t)(uint32_t)std::max(0, left - n) << 32 | (uint32_t)pos);
         got = n;
     }
     return got;
