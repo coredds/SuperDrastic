@@ -58,6 +58,13 @@ static int mm_holder(void*) {
     _exit(code);
 }
 
+// the version and, in a build that was given one (BANANADS_BUILD_ID), its id: "0.1.0 (d6b25ad)" (BananaLinux #270)
+#ifdef BANANADS_BUILD_ID
+#define BANANADS_VERSION_LINE BANANADS_VERSION " (" BANANADS_BUILD_ID ")"
+#else
+#define BANANADS_VERSION_LINE BANANADS_VERSION
+#endif
+
 static void usage() {
     fprintf(stderr, "usage: bananads [--config file] [--set key=value]... [--frontend kms|sdl|headless] game.nds\n");
 }
@@ -69,7 +76,7 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         if (a == "--version") {
-            printf("BananaDS %s\n", BANANADS_VERSION);
+            printf("BananaDS %s\n", BANANADS_VERSION_LINE);
             return 0;
         } else if (a == "--config" && i + 1 < argc) conf = argv[++i];
         else if (a == "--set" && i + 1 < argc) sets.push_back(argv[++i]);
@@ -100,7 +107,7 @@ int main(int argc, char** argv) {
     g_log_time = cfg.flag("log.time", false);
     std::string logfile = cfg.str("log.file", "");
     if (!logfile.empty()) g_log = fopen(logfile.c_str(), "w");
-    Log(LogLevel::Info, "BananaDS %s, %s\n", BANANADS_VERSION, rom.c_str());
+    Log(LogLevel::Info, "BananaDS %s, %s\n", BANANADS_VERSION_LINE, rom.c_str());
 
     // the emulator in a scope of its own: its destructor stops the console, which logs, so it has to be gone before the
     // log file is closed (it wrote into the closed FILE: heap corruption at quit, a crash in about one quit of three)

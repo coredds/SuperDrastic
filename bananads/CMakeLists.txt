@@ -250,6 +250,13 @@ if(BANANADS_GENGIS)
     target_compile_definitions(bananads PRIVATE BANANADS_GENGIS=1)
 endif()
 target_compile_definitions(bananads PRIVATE BANANADS_VERSION="${PROJECT_VERSION}")
+# A build id on --version's line and the log's first line (tools/build-device.sh passes the commit): a build put on the
+# handheld beside the shipped one, which also says 0.1.0, is told apart in the logs the owner sends back (BananaLinux
+# #270). Empty, as Buildroot builds it: the line is the version alone.
+set(BANANADS_BUILD_ID "" CACHE STRING "an id after the version on --version's line (empty: none)")
+if(BANANADS_BUILD_ID)
+    target_compile_definitions(bananads PRIVATE BANANADS_BUILD_ID="${BANANADS_BUILD_ID}")
+endif()
 
 if(BANANADS_SDL)
     pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2)
@@ -298,6 +305,17 @@ add_executable(bananads-tests tests/tests.cpp src/config.cpp src/emu.cpp src/pro
 target_include_directories(bananads-tests PRIVATE src)
 target_link_libraries(bananads-tests PRIVATE core bananads-net pthread ${CMAKE_DL_LIBS})
 add_test(NAME host COMMAND bananads-tests)
+
+# --version's line: the version, then the build id when one was given (BANANADS_BUILD_ID, BananaLinux #270). Run where
+# the build runs; cross builds have build-device.sh's look for the id in the binary instead.
+if(NOT CMAKE_CROSSCOMPILING)
+    string(REPLACE "." "\\." version_re "${PROJECT_VERSION}")
+    if(BANANADS_BUILD_ID)
+        string(APPEND version_re " \\(${BANANADS_BUILD_ID}\\)")
+    endif()
+    add_test(NAME version COMMAND bananads --version)
+    set_tests_properties(version PROPERTIES PASS_REGULAR_EXPRESSION "^BananaDS ${version_re}\n$")
+endif()
 
 # The CPU governor against a simulated game on a made-up cpufreq folder (tests/cpugov_test.cpp, ~90 s).
 add_executable(bananads-cpugov-test tests/cpugov_test.cpp src/cpugov.cpp src/config.cpp src/emu.cpp src/prof.cpp src/platform.cpp src/mic.cpp src/wifi.cpp)

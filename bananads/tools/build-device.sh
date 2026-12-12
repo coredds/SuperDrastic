@@ -91,8 +91,12 @@ else
         -DCMAKE_AR=/usr/bin/aarch64-linux-gnu-gcc-ar -DCMAKE_RANLIB=/usr/bin/aarch64-linux-gnu-gcc-ranlib
     STRIP=aarch64-linux-gnu-strip
 fi
+# the commit as the build id on --version's line and the log's first line ("BananaDS 0.1.0 (d6b25ad)"): the shipped
+# build says "BananaDS 0.1.0" too, and the logs from a run with this one in its place have to say which ran
+# (BananaLinux #270); --exclude='*' keeps SuperDrastic's own tags out of it
+ID=$(git -C "$ROOT" -c safe.directory="$ROOT" describe --always --dirty --exclude='*' 2>/dev/null || echo unknown)
 # bananads.mk's options
-cmake -S "$SRC/bananads" -B "$B" -G Ninja -DCMAKE_BUILD_TYPE=Release "$@" $MELOPT \
+cmake -S "$SRC/bananads" -B "$B" -G Ninja -DCMAKE_BUILD_TYPE=Release "$@" $MELOPT -DBANANADS_BUILD_ID="$ID" \
     -DBANANADS_JIT=melonds -DBANANADS_SDL=OFF -DBANANADS_ALSA=ON -DBANANADS_KMS=ON -DBANANADS_LAN=OFF \
     -DBANANADS_CPU=cortex-a55 -DBANANADS_LTO=ON > "$LOG" 2>&1 || { tail -n 30 "$LOG"; exit 1; }
 cmake --build "$B" --target bananads bananads-difftest bananads-thunkcheck bananads-jitcycles >> "$LOG" 2>&1 || { tail -n 30 "$LOG"; exit 1; }
@@ -100,11 +104,11 @@ if grep -q "expected version" "$LOG"; then
     echo "build-device.sh: the compiler refused the PGO profiles (build.log: \"expected version\")" >&2
 fi
 "$STRIP" -o "$OUT/bananads" "$B/bananads"
+grep -qaF " ($ID)" "$OUT/bananads" || { echo "build-device.sh: the build id ($ID) is not in $OUT/bananads" >&2; exit 1; }
 "$STRIP" -o "$OUT/bananads-difftest" "$B/bananads-difftest"
 "$STRIP" -o "$OUT/bananads-thunkcheck" "$B/bananads-thunkcheck"
 "$STRIP" -o "$OUT/bananads-jitcycles" "$B/bananads-jitcycles"
-SHA=$(git -C "$ROOT" -c safe.directory="$ROOT" describe --always --dirty 2>/dev/null || echo unknown)
-echo "BananaDS $SHA${BL:+ + $(ls "$BL"/buildroot/patches/bananads/*.patch | wc -l) BananaLinux patches}${MELONDS:+ on $MELONDS}${BANANADS_BOOTLIN:+, Bootlin GCC}"
+echo "BananaDS $ID${BL:+ + $(ls "$BL"/buildroot/patches/bananads/*.patch | wc -l) BananaLinux patches}${MELONDS:+ on $MELONDS}${BANANADS_BOOTLIN:+, Bootlin GCC}"
 echo "$OUT/bananads"
 echo "$OUT/bananads-difftest"
 echo "$OUT/bananads-thunkcheck"
