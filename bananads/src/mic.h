@@ -51,8 +51,11 @@ public:
         return (int)((wr_ + ring_.size() - rd_) % ring_.size());
     }
 
-    // The in-game menu's "Blow" (and a hotkey): the game hears a blow for ms milliseconds, mic or not.
-    void blow(int ms) { blow_left_.store((int)(ms * kDSRate / 1000)); }
+    // The in-game menu's "Blow" (and a hotkey): the game hears a blow for ms milliseconds, mic or not. Each blow
+    // starts melonDS's recording from its beginning, as melonDS does each time its mic hotkey is pressed.
+    void blow(int ms) { blow_.store((uint64_t)(uint32_t)(int)(ms * kDSRate / 1000) << 32); }  // (position 0)
+    // tests only: called in read() between taking the blow's state and storing it back (tests.cpp's test_blow)
+    void (*on_blow_read)(Mic& m) = nullptr;
 
     // For the menu's meter: the last block's level, the bar it had to clear, whether the gate is open.
     struct Meter { float level, floor, bar; bool open; };
@@ -88,11 +91,11 @@ private:
     float m_level_ = 0, m_bar_ = 0;
 
     std::atomic<float> out_level_{0};
-    std::atomic<int> blow_left_{0};
+    // the blow: samples left (high 32 bits, signed) and where in the recording the next one comes from (low 32), one
+    // atomic so that read() can tell a blow() made while it ran and leave it be (BananaLinux #319)
+    std::atomic<uint64_t> blow_{0};
     std::atomic<bool> active_{false};
     mutable std::atomic<int64_t> meter_us_{0};
-    uint32_t noise_ = 0x1234567;
-    double noise_lp_ = 0;
 };
 
 }  // namespace bananads

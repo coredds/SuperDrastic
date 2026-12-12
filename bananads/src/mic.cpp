@@ -4,6 +4,8 @@
 #include <chrono>
 #include <cmath>
 
+#include "frontend/mic_blow.h"  // melonDS's blow recording, from its tree (GPL-3.0-or-later, as BananaDS)
+
 namespace bananads {
 
 void Mic::set_tuning(const MicTuning& t) {
@@ -115,18 +117,26 @@ int Mic::read(int16_t* out, int max) {
             rd_ = (rd_ + 1) % ring_.size();
         }
     }
-    // A blow from the menu: low-passed noise at about half of full scale, over what the mic has.
-    int left = blow_left_.load();
+    // A blow from the menu, over what the mic has: melonDS's own recording (its frontend's mic_blow.h, ~0.94 s,
+    // mostly at full scale), looped for as long as the blow lasts. melonDS gives it to the DS sample for sample, as
+    // read at kDSRate, and so does this. It was low-passed noise peaking at about half of full scale, which games
+    // that look for near-full-scale samples didn't take for a blow (BananaLinux #319).
+    uint64_t blow = blow_.load();
+    int left = (int32_t)(uint32_t)(blow >> 32);
     if (left > 0) {
+        constexpr int len = (int)(sizeof(mic_blow) / sizeof(mic_blow[0]));
+        int pos = (int)((uint32_t)blow % len);
         int n = std::max(got, std::min(max, left));
         for (int i = 0; i < n; i++) {
-            noise_ = noise_ * 1664525u + 1013904223u;
-            double w = (int32_t)noise_ / 2147483648.0;
-            noise_lp_ += 0.3 * (w - noise_lp_);
-            double s = (i < got ? out[i] : 0) + noise_lp_ * 20000.0;
-            out[i] = (int16_t)std::clamp(s, -32768.0, 32767.0);
+            int s = (i < got ? out[i] : 0) + mic_blow[pos];
+            out[i] = (int16_t)std::clamp(s, -32768, 32767);
+            if (++pos == len) pos = 0;
         }
-        blow_left_.store(std::max(0, left - n));
+        if (on_blow_read) on_blow_read(*this);
+        // Stored back only if no blow() came meanwhile. BananaOS's L3 calls blow(60000) when pressed and blow(0)
+        // when let go: a plain store here could put back what a blow(0) had just cleared, and the game heard the
+        // blow for up to a minute after L3 was let go (BananaLinux #319).
+        blow_.compare_exchange_strong(blow, (uint64_t)(uint32_t)std::max(0, left - n) << 32 | (uint32_t)pos);
         got = n;
     }
     return got;
