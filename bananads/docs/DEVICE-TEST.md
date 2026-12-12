@@ -34,9 +34,10 @@ BANANADS_SSH_KEY=~/.ssh/<key> sh bananads/tools/deploy-device.sh ~/bd-ship root@
 ```
 
 - `build-device.sh` copies the working tree to `<outdir>/src`, applies BananaLinux's patches there, builds with
-  `bananads.mk`'s options and Buildroot's flags, and leaves `bananads`, `bananads-difftest` and
-  `bananads-thunkcheck` (the JIT's register jumps against `JumpTo`, `docs/JIT.md`), stripped, in `<outdir>` (the
-  log in `<outdir>/build.log`). `--melonds <dir>` builds against a melonDS tree of your own.
+  `bananads.mk`'s options and Buildroot's flags, and leaves `bananads`, `bananads-difftest`,
+  `bananads-thunkcheck` (the JIT's register jumps against `JumpTo`) and `bananads-jitcycles` (its blocks' cycles
+  against the interpreter's; both in `docs/JIT.md`), stripped, in `<outdir>` (the log in `<outdir>/build.log`).
+  `--melonds <dir>` builds against a melonDS tree of your own.
   Without `BANANADS_BOOTLIN` it uses Ubuntu's GCC 13, which can't read the PGO profiles: that build ran 5-7%
   slower than the shipped one (`docs/superpowers/results/2026-12-baseline.md`), so don't compare speed with it.
 - Bootlin's sysroot has no libdrm or alsa-lib (Buildroot builds its own into its copy). The first build with

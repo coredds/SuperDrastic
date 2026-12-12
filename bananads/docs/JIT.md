@@ -194,6 +194,20 @@ byte of the CPU: `bananads-thunkcheck [--frames N] [--set K=V]... rom.nds` print
 `ARM7 mismatches X / N`, exit 0 when both are 0. Before patch 0450 (melonDS #2813) it found 608/704 and 192/384 on
 Mario Kart DS and Platinum; with it, 0 (BananaLinux #270).
 
+### melonDS's blocks' cycles: `bananads-jitcycles`
+
+`tools/jitcycles.cpp` (aarch64, `BANANADS_JIT=melonds`; build-device.sh builds it) runs a game 600 frames, then
+writes a few instructions (the one checked and a branch back) to a slot of their own through the CPU's own writes (so
+the JIT drops any block there), compiles them as a block and runs it through `ARM_Dispatch` from a saved state, and
+steps the same instructions with the interpreter from the same state: the cycles charged, R0-R15, CPSR, the code
+timings and a data word must be the same. Cases: conditional ALU instructions, loads, stores, multiplies and jumps,
+passing and failing, compiled one way and run the other (a followed branch's other way); ARM7 multiplies with
+operands of each width; Thumb MUL on both CPUs; in the ARM9's ITCM and main RAM and the ARM7's main RAM and WRAM.
+`bananads-jitcycles [--frames N] [--set K=V]... [--show N] rom.nds` prints `group G (...) mismatches X / N` and
+`mismatches X / N`, exit 0 when X is 0. Its groups are melonDS #2813's other three fixes (patches 0451-0453) and one
+#2813 left. ctest runs both checks on the stress ROM (under qemu-aarch64 when cross-compiled; skipped without it or
+the ROM).
+
 ## Where JIT work can make BananaDS faster (for milestone B)
 
 These are measured on a device first (`perf`, and `headless` fps):

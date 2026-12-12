@@ -1,8 +1,8 @@
 #!/bin/sh
 # Builds BananaDS as BananaOS's image ships it, for the RG DS / RG DS Plus, from an x86-64 Ubuntu 24.04 PC (WSL's
-# will do): <outdir>/bananads, <outdir>/bananads-difftest and <outdir>/bananads-thunkcheck, aarch64, stripped. deploy-device.sh puts them on the
-# handheld. The options and flags are BananaLinux's (buildroot/package/bananads/bananads.mk, its defconfigs); the
-# compiler is the image's, Bootlin's GCC 14.3, when BANANADS_BOOTLIN names the unpacked toolchain (else Ubuntu's
+# will do): <outdir>/bananads, <outdir>/bananads-difftest, <outdir>/bananads-thunkcheck and
+# <outdir>/bananads-jitcycles, aarch64, stripped. deploy-device.sh puts them on the handheld. The options and flags
+# are BananaLinux's (buildroot/package/bananads/bananads.mk, its defconfigs); the compiler is the image's, Bootlin's GCC 14.3, when BANANADS_BOOTLIN names the unpacked toolchain (else Ubuntu's
 # aarch64-linux-gnu-g++, a slower build: see below).
 #   --bananalinux <path>   apply a BananaLinux checkout's patches to BananaDS (buildroot/patches/bananads/*.patch,
 #                          in name order), as its image does: without them the build is not the shipped one
@@ -32,7 +32,7 @@ SRC=$OUT/src B=$OUT/build MEL=$OUT/melonds LOG=$OUT/build.log
 export GIT_CEILING_DIRECTORIES=$OUT
 # a fresh copy and build folder each time: CMake applies melonDS's patches once to the tree it fetched, so a
 # patch changed since then would not reach an old one
-rm -rf "$SRC" "$B" "$MEL" "$OUT/bananads" "$OUT/bananads-difftest" "$OUT/bananads-thunkcheck"
+rm -rf "$SRC" "$B" "$MEL" "$OUT/bananads" "$OUT/bananads-difftest" "$OUT/bananads-thunkcheck" "$OUT/bananads-jitcycles"
 mkdir -p "$SRC"
 
 # BananaDS and what its CMakeLists.txt reaches outside bananads/ (rcheevos); git's list, so build folders and
@@ -95,15 +95,17 @@ fi
 cmake -S "$SRC/bananads" -B "$B" -G Ninja -DCMAKE_BUILD_TYPE=Release "$@" $MELOPT \
     -DBANANADS_JIT=melonds -DBANANADS_SDL=OFF -DBANANADS_ALSA=ON -DBANANADS_KMS=ON -DBANANADS_LAN=OFF \
     -DBANANADS_CPU=cortex-a55 -DBANANADS_LTO=ON > "$LOG" 2>&1 || { tail -n 30 "$LOG"; exit 1; }
-cmake --build "$B" --target bananads bananads-difftest bananads-thunkcheck >> "$LOG" 2>&1 || { tail -n 30 "$LOG"; exit 1; }
+cmake --build "$B" --target bananads bananads-difftest bananads-thunkcheck bananads-jitcycles >> "$LOG" 2>&1 || { tail -n 30 "$LOG"; exit 1; }
 if grep -q "expected version" "$LOG"; then
     echo "build-device.sh: the compiler refused the PGO profiles (build.log: \"expected version\")" >&2
 fi
 "$STRIP" -o "$OUT/bananads" "$B/bananads"
 "$STRIP" -o "$OUT/bananads-difftest" "$B/bananads-difftest"
 "$STRIP" -o "$OUT/bananads-thunkcheck" "$B/bananads-thunkcheck"
+"$STRIP" -o "$OUT/bananads-jitcycles" "$B/bananads-jitcycles"
 SHA=$(git -C "$ROOT" -c safe.directory="$ROOT" describe --always --dirty 2>/dev/null || echo unknown)
 echo "BananaDS $SHA${BL:+ + $(ls "$BL"/buildroot/patches/bananads/*.patch | wc -l) BananaLinux patches}${MELONDS:+ on $MELONDS}${BANANADS_BOOTLIN:+, Bootlin GCC}"
 echo "$OUT/bananads"
 echo "$OUT/bananads-difftest"
 echo "$OUT/bananads-thunkcheck"
+echo "$OUT/bananads-jitcycles"

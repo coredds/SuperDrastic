@@ -59,6 +59,8 @@ jobs:
           qemu-aarch64 -L /usr/aarch64-linux-gnu build-a64/bananads-tests
           qemu-aarch64 -L /usr/aarch64-linux-gnu build-a64/bananads --frontend headless --set headless.frames=120 \
             --set save.dir=smoke --set wifi.dns=off stressrom/out/dsstress-L5.nds 2>&1 | grep '120 frames'
+      - name: melonDS's ARM64 JIT charges the interpreter's cycles (melonDS #2813; thunkcheck, jitcycles; qemu)
+        run: ctest --test-dir build-a64 -R '^(thunkcheck|jitcycles)$' --output-on-failure
       - name: BananaJIT (aarch64, qemu) gives the interpreter's pictures
         run: |
           PKG_CONFIG_LIBDIR=/nonexistent cmake -S bananads -B build-bj \

@@ -1,0 +1,134 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Danele Murua <danele@onniehex.dev>
+Date: Tue, 1 Dec 2026 09:07:35 -0800
+Subject: [PATCH] ARM64 JIT: fix inverted forceNonConstant check in
+ Comp_AddCycles_C
+
+Comp_AddCycles_C put forceNonConstant cycles into ConstantCycles instead
+of emitting a runtime ADD, so the condition-failed cycle cost was baked
+into the block total even when the instruction actually ran. Conditional
+loads, stores, and branches ended up paying both their own cycles and
+the skipped-instruction penalty.
+
+Match the x64 backend: emit runtime cycle additions for conditional
+instructions and forceNonConstant paths, always charge the failed path
+when it's emitted, and order T_Comp_BCOND the same way.
+
+(melonDS #2813, ported onto BananaDS's patches)
+
+Ported from onnie81/melonDS arm64-jit-branch-cycles 4cc1148813. BananaDS's patch 0007 rewrote
+Comp_AddCycles_C (an unconditional instruction's cycles go with the block's constant ones); the conflict was
+there, and the result is upstream's test. Two more places of 0007 relied on the old behaviour and are adapted:
+- FOLDEXIT (a conditional immediate branch ending the block, its taken way's exit inside the branch):
+  Comp_FoldTakenExit added the not taken way's cycles to the taken way's total, as the old ConstantCycles did;
+  it no longer does (the not taken way adds them at run time), and the fold path always charges the failed way,
+  as the join does.
+- T_Comp_BCOND keeps Comp_AddCycles_C(true) before Comp_BranchSpecialBehaviour(false), not after as upstream
+  (the x64 order): when the branch is followed when taken, that call is the not taken way's exit, and after it the
+  cycles were never charged there (bananads-jitcycles: "Thumb BEQ forward (compiled passing, run failing)",
+  1 cycle short in ITCM, 18 in the ARM9's main RAM).
+Checked with bananads-jitcycles (SuperDrastic bananads/tools/jitcycles.cpp): one-block cases compiled and run
+from the same state as the interpreter steps them, conditions passing and failing, blocks compiled one way and
+run the other, ARM9 ITCM and main RAM, ARM7 main RAM and WRAM.
+---
+ src/ARMJIT_A64/ARMJIT_Branch.cpp   |  4 +++-
+ src/ARMJIT_A64/ARMJIT_Compiler.cpp | 22 ++++++++--------------
+ src/ARMJIT_A64/ARMJIT_Compiler.h   |  2 +-
+ 3 files changed, 12 insertions(+), 16 deletions(-)
+
+diff --git a/src/ARMJIT_A64/ARMJIT_Branch.cpp b/src/ARMJIT_A64/ARMJIT_Branch.cpp
+index 5238f79..13ca6dd 100644
+--- a/src/ARMJIT_A64/ARMJIT_Branch.cpp
++++ b/src/ARMJIT_A64/ARMJIT_Branch.cpp
+@@ -448,7 +448,7 @@ void Compiler::T_Comp_BCOND()
+     if (FoldCondExit)
+     {
+         // the taken way's exit here, this way goes on to the not taken one
+-        Comp_FoldTakenExit(true);
++        Comp_FoldTakenExit();
+         FoldActive = true;
+         SetJumpTarget(skipExecute);
+         Comp_AddCycles_C(true);
+@@ -458,6 +458,8 @@ void Compiler::T_Comp_BCOND()
+ 
+     FixupBranch skipFailed = B();
+     SetJumpTarget(skipExecute);
++    // (before the not taken way's exit when the branch is followed when taken, as in CompileBlock: after it, in the
++    // x64 backend's order, that exit missed these cycles)
+     Comp_AddCycles_C(true);
+ 
+     Comp_BranchSpecialBehaviour(false);
+diff --git a/src/ARMJIT_A64/ARMJIT_Compiler.cpp b/src/ARMJIT_A64/ARMJIT_Compiler.cpp
+index 0ccf68a..90bad3e 100644
+--- a/src/ARMJIT_A64/ARMJIT_Compiler.cpp
++++ b/src/ARMJIT_A64/ARMJIT_Compiler.cpp
+@@ -1611,14 +1611,12 @@ void Compiler::Gen_ExitStubs(int num)
+     }    J3StubNum = -1;
+ }
+ 
+-void Compiler::Comp_FoldTakenExit(bool notTakenCycles)
++void Compiler::Comp_FoldTakenExit()
+ {
+     // A conditional immediate branch ending the block (FoldCondExit), its taken way: what the block's end does
+-    // for it, here. The block's constant cycles are known: the not taken way's (Comp_AddCycles_C(true), when
+-    // notTakenCycles) are the last to come, and both ways add all of them.
+-    const s32 c = Num ? NDS.ARM7MemTimings[CurInstr.CodeCycles][Thumb ? 1 : 3]
+-        : ((R15 & 0x2) ? 0 : CurInstr.CodeCycles);
+-    const u32 total = ConstantCycles + (notTakenCycles ? c : 0) + FoldJumpCycles;
++    // for it, here. The block's constant cycles are known by now; the not taken way's own (Comp_AddCycles_C(true))
++    // are added at run time on that way only (melonDS #2813: the taken way charged them too)
++    const u32 total = ConstantCycles + FoldJumpCycles;
+     const bool self = OptSelfLoop && LinkBlocks && JumpR15Deferred && !R15Stored && LastJumpR15 == BlockEntryR15
+         && LastJumpThumb == Thumb;
+     if (!(LoopMode && self))
+@@ -2212,11 +2210,10 @@ JitBlockEntry Compiler::CompileBlock(ARM* cpu, bool thumb, FetchedInstr instrs[]
+                 if (cond < 0xE && FoldCondExit)
+                 {
+                     // the taken way's exit here, this way goes on to the not taken one
+-                    Comp_FoldTakenExit(IrregularCycles);
++                    Comp_FoldTakenExit();
+                     FoldActive = true;
+                     SetJumpTarget(skipExecute);
+-                    if (IrregularCycles)
+-                        Comp_AddCycles_C(true);
++                    Comp_AddCycles_C(true);
+                     Comp_BranchSpecialBehaviour(false);
+                 }
+                 else if (cond < 0xE)
+@@ -2231,8 +2228,7 @@ JitBlockEntry Compiler::CompileBlock(ARM* cpu, bool thumb, FetchedInstr instrs[]
+                         FixupBranch skipNop = B();
+                         SetJumpTarget(skipExecute);
+ 
+-                        if (IrregularCycles)
+-                            Comp_AddCycles_C(true);
++                        Comp_AddCycles_C(true);
+ 
+                         Comp_BranchSpecialBehaviour(false);
+                         if (condDyn)
+@@ -2377,9 +2373,7 @@ void Compiler::Comp_AddCycles_C(bool forceNonConstant)
+         NDS.ARM7MemTimings[CurInstr.CodeCycles][Thumb ? 1 : 3]
+         : ((R15 & 0x2) ? 0 : CurInstr.CodeCycles);
+ 
+-    if (forceNonConstant)
+-        ConstantCycles += cycles;
+-    else if (!Thumb && CurInstr.Cond() < 0xE)
++    if ((!Thumb && CurInstr.Cond() < 0xE) || forceNonConstant)
+         ADD(RCycles, RCycles, cycles);
+     else
+         ConstantCycles += cycles;   // (an unconditional instruction's: added with the block's others)
+diff --git a/src/ARMJIT_A64/ARMJIT_Compiler.h b/src/ARMJIT_A64/ARMJIT_Compiler.h
+index f82c266..79d8865 100644
+--- a/src/ARMJIT_A64/ARMJIT_Compiler.h
++++ b/src/ARMJIT_A64/ARMJIT_Compiler.h
+@@ -335,7 +335,7 @@ public:
+     bool FoldCondExit = false;    // the instruction being compiled is such a branch
+     bool FoldActive = false;      // ... and has its taken way's exit already (Comp_FoldTakenExit)
+     u32 FoldJumpCycles = 0;       // ... with the jump's cycles still to add
+-    void Comp_FoldTakenExit(bool notTakenCycles);
++    void Comp_FoldTakenExit();
+     bool OptLazyFlags = true;     // NOLAZYFLAGS: in a LoopMode block, an arithmetic instruction's flags stay in the
+                                   // host's NZCV until something would change or read them (PendingFlags), and the
+                                   // way round the loop leaves them out when the loop sets all four before reading any
+-- 
+2.43.0
+

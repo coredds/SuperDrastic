@@ -25,7 +25,7 @@ R=/data/.research
 BIN=$R/bin
 set -- -o BatchMode=yes
 [ -n "${BANANADS_SSH_KEY:-}" ] && set -- "$@" -i "$BANANADS_SSH_KEY"
-for f in bananads bananads-difftest bananads-thunkcheck; do
+for f in bananads bananads-difftest bananads-thunkcheck bananads-jitcycles; do
     [ -f "$OUT/$f" ] || { echo "deploy-device.sh: no $OUT/$f (build-device.sh makes it)" >&2; exit 1; }
 done
 
@@ -49,8 +49,10 @@ ssh "$@" "$HOST" "mkdir -p $BIN $R/stress"
 scp -q "$@" "$OUT/bananads" "$HOST:$BIN/bananads.new"
 scp -q "$@" "$OUT/bananads-difftest" "$HOST:$BIN/bananads-difftest.new"
 scp -q "$@" "$OUT/bananads-thunkcheck" "$HOST:$BIN/bananads-thunkcheck.new"
+scp -q "$@" "$OUT/bananads-jitcycles" "$HOST:$BIN/bananads-jitcycles.new"
 scp -q -r "$@" "$S/stress" "$S/device-check.sh" "$S/switches.txt" "$S/known.txt" "$HOST:$R/"
-ssh "$@" "$HOST" "cd $BIN && chmod +x bananads.new bananads-difftest.new bananads-thunkcheck.new &&
+ssh "$@" "$HOST" "cd $BIN && chmod +x bananads.new bananads-difftest.new bananads-thunkcheck.new bananads-jitcycles.new &&
     mv -f bananads.new bananads && mv -f bananads-difftest.new bananads-difftest &&
-    mv -f bananads-thunkcheck.new bananads-thunkcheck && ./bananads --version &&
+    mv -f bananads-thunkcheck.new bananads-thunkcheck && mv -f bananads-jitcycles.new bananads-jitcycles &&
+    ./bananads --version &&
     cat $R/stress/arm/region $R/stress/thumb/region"

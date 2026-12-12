@@ -363,18 +363,41 @@ set_tests_properties(difftest PROPERTIES SKIP_RETURN_CODE 77)
 add_test(NAME ramhash-cmp COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/ramhash_cmp_test.sh
     ${CMAKE_CURRENT_SOURCE_DIR}/tools/ramhash-cmp.sh)
 
-# melonDS's ARM64 JIT's register-jump functions against ARMv5/ARMv4::JumpTo on a game's state (tools/thunkcheck.cpp,
-# melonDS #2813, BananaLinux #270): the functions are that compiler's AArch64 code, so only with it
+# melonDS #2813's checks (BananaLinux #270), on a game's state: the ARM64 JIT's register-jump functions against
+# ARMv5/ARMv4::JumpTo (tools/thunkcheck.cpp), and the cycles its compiled blocks charge against the interpreter's
+# (tools/jitcycles.cpp). They check that compiler's AArch64 code, so only with it.
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64" AND BANANADS_JIT STREQUAL "melonds")
-    add_executable(bananads-thunkcheck tools/thunkcheck.cpp src/config.cpp src/emu.cpp src/prof.cpp src/platform.cpp src/mic.cpp src/wifi.cpp)
-    target_include_directories(bananads-thunkcheck PRIVATE src)
-    target_link_libraries(bananads-thunkcheck PRIVATE core bananads-net pthread ${CMAKE_DL_LIBS})
-    if(BANANADS_2D)
-        target_link_libraries(bananads-thunkcheck PRIVATE banana2d)
+    foreach(check thunkcheck jitcycles)
+        add_executable(bananads-${check} tools/${check}.cpp src/config.cpp src/emu.cpp src/prof.cpp src/platform.cpp src/mic.cpp src/wifi.cpp)
+        target_include_directories(bananads-${check} PRIVATE src)
+        target_link_libraries(bananads-${check} PRIVATE core bananads-net pthread ${CMAKE_DL_LIBS})
+        if(BANANADS_2D)
+            target_link_libraries(bananads-${check} PRIVATE banana2d)
+        endif()
+        if(BANANADS_GENGIS)
+            target_sources(bananads-${check} PRIVATE src/gengis_renderer.cpp)
+            target_link_libraries(bananads-${check} PRIVATE gengis)
+            target_compile_definitions(bananads-${check} PRIVATE BANANADS_GENGIS=1)
+        endif()
+    endforeach()
+    # Both on the stress ROM, so that a later JIT patch can't bring #2813 back unnoticed without a handheld: run
+    # directly on an aarch64 host, under qemu-aarch64 (with the sysroot's libraries) when cross-compiled; skipped (77)
+    # without qemu or the ROM.
+    if(CMAKE_CROSSCOMPILING)
+        find_program(BANANADS_QEMU_AARCH64 qemu-aarch64)
+        if(CMAKE_SYSROOT)
+            set(qemu_prefix_default ${CMAKE_SYSROOT})
+        else()
+            set(qemu_prefix_default /usr/aarch64-linux-gnu)
+        endif()
+        set(BANANADS_QEMU_LD_PREFIX ${qemu_prefix_default} CACHE PATH "qemu-aarch64 -L: the aarch64 libraries for the checks")
+        set(check_runner ${BANANADS_QEMU_AARCH64} ${BANANADS_QEMU_LD_PREFIX})
+    else()
+        set(check_runner native -)
     endif()
-    if(BANANADS_GENGIS)
-        target_sources(bananads-thunkcheck PRIVATE src/gengis_renderer.cpp)
-        target_link_libraries(bananads-thunkcheck PRIVATE gengis)
-        target_compile_definitions(bananads-thunkcheck PRIVATE BANANADS_GENGIS=1)
-    endif()
+    foreach(check thunkcheck jitcycles)
+        add_test(NAME ${check} COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/jit_checks_test.sh
+            $<TARGET_FILE:bananads-${check}> ${BANANADS_STRESS_ROM} ${check_runner})
+        set_tests_properties(${check} PROPERTIES SKIP_RETURN_CODE 77)
+    endforeach()
 endif()
