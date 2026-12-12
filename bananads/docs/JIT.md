@@ -173,6 +173,8 @@ bananads-difftest --a jit=on --b jit=on --every --regs --timing --vram --audio -
 (a running hash over the frames so far). `tests/difftest_test.sh` (`ctest -R difftest`) checks that difftest sees:
 the same settings twice give SAME on the stress ROM, and a VRAM byte or a sound sample changed in run B
 (`--b test.vram_poke=1`, `--b test.audio_poke=1`, at frame 100) is found and named (BananaLinux #270).
+`--hashes <file>` runs A alone and writes its hashes, a line per frame, so that two processes compare as text: a
+switch read once per process keeps run A's value in run B of one difftest (`tools/device-check.sh` compares that way).
 
 - **The interpreter against itself** gives the same RAM every run (checked on the stress ROM), so the
   harness is deterministic.

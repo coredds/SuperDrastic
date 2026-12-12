@@ -1,17 +1,14 @@
 # Testing BananaDS on a handheld
 
-This kit tests BananaDS on an RG DS or RG DS Plus running ROCKNIX(DS). It checks two things:
-- **Correctness on real hardware:** BananaJIT against melonDS's interpreter, on the A55 cores rather than under qemu.
-- **Speed:** milestone B in `docs/PLAN.md`. Here, "the JIT" means BananaJIT unless it says melonDS's.
-
-BananaDS has no handheld display path yet (milestone D). So the main test is **headless**: no picture, no sound,
-frames as fast as the CPUs go. A desktop-window test under ROCKNIX's sway is optional, at the end.
+BananaDS is tested on an RG DS or RG DS Plus running BananaOS, with the build BananaOS's image ships (melonDS's JIT,
+BananaLinux's patches), made on a PC and run from the handheld's scratch folder `/data/.research`, beside the
+shipped `/usr/bin/bananads`. Everything runs headless: no picture, no sound, frames as fast as the CPUs go, while
+banana-ui stays in its menu. The device check (`tools/device-check.sh`) is run before a change to the core is kept:
+its quick size for each change, the full one now and then.
 
 ## Building
 
-For BananaOS on the RG DS and RG DS Plus, the build the image ships is made on a PC and run from the handheld's
-scratch folder, beside the shipped `/usr/bin/bananads`. On Ubuntu 24.04 (WSL's will do; keep the build folders in
-its own filesystem, not on `/mnt/c` or `/mnt/d`):
+On Ubuntu 24.04 (WSL's will do; keep the build folders in its own filesystem, not on `/mnt/c` or `/mnt/d`):
 
 ```sh
 sudo apt-get install -y cmake ninja-build qemu-user qemu-user-static clang lld llvm g++-aarch64-linux-gnu
@@ -45,13 +42,87 @@ BANANADS_SSH_KEY=~/.ssh/<key> sh bananads/tools/deploy-device.sh ~/bd-ship root@
   `BANANADS_BOOTLIN` copies the arm64 packages' headers, libraries and `.pc` files (installed above) into
   `$BANANADS_BOOTLIN/aarch64-buildroot-linux-gnu/sysroot/usr` itself; later builds find them there. Nothing to do
   by hand; a fresh unpack of the toolchain gets them again at its first build.
-- `deploy-device.sh` puts both in `/data/.research/bin/` on the handheld and prints `bananads --version`.
+- `deploy-device.sh` puts both in `/data/.research/bin/` on the handheld and prints `bananads --version`. With them
+  go the device check (`/data/.research/device-check.sh` and `switches.txt`) and the stress ROMs it runs
+  (`/data/.research/stress/{arm,thumb}/`), which it builds with `stressrom/build.py` (clang, lld, llvm).
+- Keep a reference build for speed beside it: `/data/.research/bin/bananads-base` is the shipped source's
+  (`docs/superpowers/results/2026-12-baseline.md`); a build of the commit a change sits on does as well (copy it
+  there under another name).
 
-On the handheld, everything a run writes stays in `/data/.research` (the player's saves, states, settings and logs
-are never read or written) and the CPU goes back to the menu's clocks at the end. A headless run isn't input, so
-bananad's idle sleep would put the handheld to sleep in the middle of it (ssh drops): bananad skips the sleep while
-`/run/banana/awake.pid` holds a live pid, so a script writes its own there when there is none (never over another's,
-and the one file written outside `/data/.research` and `/tmp`) and removes it at the end:
+## The device check
+
+```sh
+ssh root@<handheld> sh /data/.research/device-check.sh quick                       # ~15 min, ~20 with --ref
+ssh root@<handheld> sh /data/.research/device-check.sh full --ref /data/.research/bin/bananads-base   # ~50 min
+```
+
+Options: `--switches <a,b>` (names from `switches.txt`), `--games <a,b>` (`plat`, `st`, `b2`, `twewy`, `mkds`,
+`sm64`, a `.nds` in `/data/.research/roms` or a path), `--ref <binary>` (a reference build for the speed part),
+`--frames N` (shorter runs, only to try the check itself).
+
+What it does, in the player's configuration (`run-bananads`'s: Gengis at 2x; none of the default games has a timing
+of its own) with the DS clock fixed (`rtc.fixed`):
+
+| | quick | full |
+|---|---|---|
+| Games | Spirit Tracks, Black 2 | Platinum, Spirit Tracks, Black 2, TWEWY, Mario Kart DS |
+| Repeat | two processes of the player's run: the same | the same |
+| Switches | the lines of `switches.txt` marked `y` (the JIT's and the mixer's) | every line |
+| Stress ROMs | the interpreter against the JIT on their result block: ARM and Thumb, L1, L5, L10 | the same |
+| Speed | headless fps per game, three rounds | the same |
+
+- **The comparisons.** Each is two processes of `bananads-difftest --every --regs --timing --vram --audio
+  --fresh-save --frames 1800 --hashes <file>`, the files compared frame by frame: main RAM, both CPUs' registers,
+  the geometry engine's timing, VRAM (banks A-I) and the sound. A switch's process gets its line's settings as
+  `--a` and its environment variables exported. Two processes and not one difftest's runs A and B: a setting or
+  variable read once per process (`MELONDS_DMABLOCK`, `MELONDS_JIT_NOFASTLDM`, `jit.fastclz`, ...) would keep run
+  A's value in run B, and off against on would be the same run twice.
+- **A switch that differs** is run off once more: the report says whether its off side repeats (the path isn't
+  exact) or doesn't (its off side isn't repeatable, which is a finding of its own). Then split its line into its
+  parts (`--switches` runs one) to find which, and put that part on a line of its own above the group: a group whose
+  run is that part's, frame for frame, says "the same run as <part>'s off side", so its other parts are seen exact.
+  Three such parts are there now (`loopcode`: Spirit Tracks and TWEWY; `inval16`: Spirit Tracks; `lazyflags`:
+  Platinum; `docs/superpowers/results/2026-12-check.md`), so the check fails on those games until they are fixed:
+  compare a change's report with that file's.
+- **The stress ROMs** compute a checksum of their first 64 frames' surfaces into a result block
+  (`stressrom/main9.c`'s `stress_result`, "DONE" when complete), which `--region` compares: the rest of their RAM
+  can't, the JIT's ARM9 boots slower than the interpreter's and their frame counters stay apart.
+- **Speed:** headless fps from frame 600 to 1800, the median of three rounds, each run after 30 s idle (and until
+  the SoC is back at the round's starting temperature, 180 s at most), under `banana-perf superdrastic`. With
+  `--ref` the order is rotated each round and the gap given; within 1.5% is within noise. Speed is reported, never
+  failed: a change may cost speed on purpose (the owner's call; the report says so).
+- **The report:** `/data/.research/out/check-<date>.md`, the runs' files in `out/check-<date>/` (a `.h` file and
+  difftest's output per run, the speed runs' logs). Exit 0 when every comparison is equal and every run exited 0; 1
+  when not; 2 when nothing ran (usage, files missing, the player's game running).
+- **Games:** `.nds` in `/data/.research/roms` (BananaDS opens plain `.nds` only). The check unpacks a missing one
+  from the library (`/data/roms/nds/<name>.zip`, read only) itself.
+
+### switches.txt
+
+A line per switch: `<name> <y|n> <the off side...>`, the off side's words `key=value` (settings) or
+`NAME=value` (environment variables, upper case). `y` puts it in the quick size. A family is one line (all of
+`MELONDS_JIT_NO*` with `jit_no`): everything off at once against everything on; it is split only when it differs.
+The file's end lists what is left out and why (not exact by design, off in the player's configuration already,
+values rather than switches, readouts, BananaJIT's). A patch that adds a switch adds it to a line here.
+
+To see the check see: a line that must fail, e.g. `sees y core.arm9_mhz=133` (and `sees_env y
+BANANADS_CORE_ARM9_MHZ=133` for the environment's way), gives FAIL on that line alone and exit 1
+(`docs/superpowers/results/2026-12-check.md`).
+
+### What it touches
+
+Everything a run writes is under `/data/.research` (the runs' saves, `BANANADS_DATA`, the logs) and `/tmp`; the
+player's saves, states, settings and ROMs are read only. `/data` outside `/data/.research` (depth 3: names, sizes,
+mtimes) is listed before and after, and any change fails the check. It runs nothing while `bananads` or `drastic`
+runs (the player's game). A headless run isn't input, so bananad's idle sleep would put the handheld to sleep in the
+middle of it (ssh drops): bananad skips the sleep while `/run/banana/awake.pid` holds a live pid, so the check writes
+its own there when there is none (never over another's) and removes it at the end. The CPU clocks go back to the
+menu's (`banana-perf ui`) at the end, Ctrl-C and a dropped ssh included. Leave the handheld plugged in, and run one
+thing at a time.
+
+## Runs of your own
+
+A script of your own keeps the same rules, in this order:
 
 ```sh
 R=/data/.research
@@ -61,103 +132,23 @@ pidof bananads drastic >/dev/null && { echo "an emulator is running" >&2; exit 1
 trap 'banana-perf ui; [ -n "${AWAKE:-}" ] && rm -f /run/banana/awake.pid' EXIT
 trap 'exit 130' INT TERM HUP
 banana-perf superdrastic
+mkdir -p $R/d $R/out && : > $R/d/none.conf
 BANANADS_DATA=$R/d $R/bin/bananads --config $R/d/none.conf --frontend headless --set save.dir=$R/saves \
   --set state.dir=$R/states --set resume.on_start=off --set resume.on_quit=off --set wifi.dns=off \
   --set render.renderer=gengis --set render.scale=2 --set rtc.fixed=2026-01-01T12:00:00 \
   --set log.file=$R/out/<name>.log --set headless.frames=1800 --set headless.measure_from=600 \
-  --set headless.ram_hash=$R/out/<name>.hash <rom.nds>
+  --set headless.ram_hash=$R/out/<name>.hash $R/roms/<game>.nds
 ```
 
-(`$R/d/none.conf` is an empty file; BananaDS opens plain `.nds` only: `unzip -p <zip> '*.nds' > $R/roms/<x>.nds`.)
-Two runs' `ram_hash` files compare with `sh tools/ramhash-cmp.sh A B` (the first frame that differs; exit 0 the same)
-or `cmp`, never with awk's `a[$1] != $2`: a hash like `5e49545539184363` is a number to awk, infinite, and busybox awk
-calls two infinities different (identical runs "parted" at such frames; `docs/superpowers/results/2026-12-repeat.md`).
-Keep `rtc.fixed` in runs that are compared: without it the DS clock starts at the current time.
+(`$R/d/none.conf` is an empty file, so the player's `bananads.conf` isn't read; an exported `BANANADS_<KEY>` is a
+setting and wins over it, so keep the shell's environment clean.) Two runs' `ram_hash` files compare with
+`sh tools/ramhash-cmp.sh A B` (the first frame that differs; exit 0 the same) or `cmp`, never with awk's
+`a[$1] != $2`: a hash like `5e49545539184363` is a number to awk, infinite, and busybox awk calls two infinities
+different (identical runs "parted" at such frames; `docs/superpowers/results/2026-12-repeat.md`). Keep `rtc.fixed`
+in runs that are compared: without it the DS clock starts at the current time.
 
-## What's in the kit
+## The ROCKNIX kit
 
-| | |
-|---|---|
-| `bin/bananads-bananajit` | BananaDS with BananaJIT (`jit=off` gives melonDS's interpreter) |
-| `bin/bananads-melonjit` | BananaDS with melonDS's own JIT (the comparison) |
-| `bin/bananads-difftest-*` | The difference harness (two runs of a ROM compared frame by frame) |
-| `roms/stress/{arm,thumb,arm7,arm7-thumb}/` | SuperDrastic's 3D stress ROMs: the ARM9 code as ARM or as Thumb, and with an ARM7 that never halts |
-| `roms/diff/` | The DraStic JIT study's differential ROMs (one instruction per test, expected values in `tests*.txt`) |
-| `device-test.sh` | Runs everything and writes the report |
-| `tools/check_results.py` | Checks a differential ROM's results (needs python3, which ROCKNIX has) |
-
-The binaries are aarch64, linked against the handheld's own glibc (2.39 or newer), SDL2 and ALSA. libstdc++
-is linked in.
-
-## Getting the kit
-
-- **From CI:** the newest green `bananads` workflow run on the `claude/bananads` branch has an artifact named
-  `bananads-device`:
-  ```sh
-  gh run download -R JorreFog/SuperDrastic -n bananads-device \
-    $(gh run list -R JorreFog/SuperDrastic -b claude/bananads -w bananads -s success -L 1 --json databaseId -q '.[0].databaseId')
-  ```
-  The zip holds `bananads-device-<commit>.tar.gz`.
-- **Or build it:** on an x86-64 Debian/Ubuntu PC, run `sh bananads/tools/package-device.sh` from a SuperDrastic
-  checkout of `claude/bananads`. Its header lists the packages it needs.
-
-## Running it
-
-```sh
-scp bananads-device-*.tar.gz root@<handheld>:/storage/      # password: rocknix
-ssh root@<handheld>
-cd /storage && tar xzf bananads-device-*.tar.gz && cd bananads-device
-sh device-test.sh                       # ~30-45 min; or: sh device-test.sh --quick   (~10 min)
-sh device-test.sh /storage/roms/nds/Game1.nds /storage/roms/nds/Game2.nds   # choose the games
-```
-
-- **Before:** no game running. Leave the handheld in the menu (EmulationStation idle), plugged in, and keep it
-  the same for the whole run.
-- **What it touches:**
-  - Saves and states only in `/tmp/bananads-test`, so your saves are never read or written.
-  - The CPU governor and limits (policy0): set for the benchmark, put back on exit, Ctrl-C included.
-- **Games:** with no paths given, it takes up to three `.nds` files from `/storage/roms/nds`. BananaDS reads
-  plain `.nds` only, not `.zip`/`.7z`.
-- **Output:** `/storage/bananads-results-<date>.md`, the report, and `.log`, the raw output.
-- **Exit code:** 0 when every correctness check passed.
-
-### What it does
-
-1. **Correctness:**
-   - The stress ROM's pictures at frames 150/300/450/600, BananaJIT against the interpreter, for all four ROM
-     variants.
-   - Each BananaJIT fast path off against on, with main RAM compared after every frame: `fastloads`,
-     `faststores`, `link`, `mul`, `ldm`, `fastmem7`.
-   - The differential ROMs on the interpreter, BananaJIT and melonDS's JIT, against the ARMv5TE values.
-   - On qemu all of these pass. On the handheld, a failure would point at something only real hardware does, such
-     as instruction-cache flushing after code is written.
-2. **Speed:**
-   - Headless fps for the interpreter, melonDS's JIT and BananaJIT.
-   - On stress L1/L5/L10, L5 with the ARM7 busy, and the games.
-   - At the full clock and at 1104 MHz, with 15 s cool-downs.
-   - Also, once: the 3D renderer's thread on and off.
-
-## Optional: a desktop window under sway (sound, the microphone, the stylus)
-
-The binaries include SDL2 (`VERSION` says `SDL window: ON`). Under ROCKNIX's sway, a window may come up with
-picture and sound.
-- This is not the handheld path: sway composites, and the window may span or land on one panel.
-- The pad isn't mapped in the window: it reads a keyboard.
-
-So this only checks that it runs, that sound plays, and that the mic reaches the game.
-
-```sh
-export $(tr '\0' '\n' < /proc/$(pidof sway)/environ | grep -E '^(XDG_RUNTIME_DIR|WAYLAND_DISPLAY)=')   # sway's own
-timeout 60 ./bin/bananads-bananajit --set save.dir=/tmp/bananads-test --set resume.on_start=off \
-  --set resume.on_quit=off --set log.file=/storage/bananads-sdl.log /storage/roms/nds/<game>.nds
-```
-
-`timeout 60` ends it. Look in `/storage/bananads-sdl.log` for `[sdl]` and `[mic]` lines, and note what showed and
-whether there was sound.
-
-## What to send back
-
-- `bananads-results-<date>.md`, the report, and `bananads-results-<date>.log`.
-- For any FAIL: the log's lines around it.
-- Anything odd: a crash, the handheld getting hot, a game that won't boot. melonDS needs no BIOS, but a game
-  that fails with its FreeBIOS is worth naming.
+`tools/package-device.sh` and `tools/device-test.sh` are the kit from before BananaOS: ROCKNIX's `/storage`,
+BananaJIT against the interpreter, a window under sway. BananaOS ships melonDS's JIT and doesn't use them; they are
+kept for a BananaJIT build on ROCKNIX.

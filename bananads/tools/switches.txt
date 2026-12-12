@@ -1,0 +1,63 @@
+# The device check's switches (tools/device-check.sh, BananaLinux #270), one per line:
+#   <name> <quick: y|n> <the off side: settings K=V (bananads-difftest --a) and environment variables NAME=V>
+# Each is a path the player's configuration runs (docs/SETTINGS.md's default on) that claims to be exact: its off
+# side must give the same main RAM, registers, geometry timing, VRAM and sound, every frame, as the player's run. The
+# check's quick size runs the lines marked y. A family is one line, everything off at once against everything on;
+# split a line into its parts only when it differs, to find the part. Written from docs/SETTINGS.md and the patches'
+# MELONDS_* variables (getenv in the patched melonDS tree), 2026-12, melonDS 068ef390.
+
+# Parts split out of a group that differed (2026-12, docs/superpowers/results/2026-12-check.md), first, so that the
+# group's own line can say "the same run as <part>'s off side" when that part is all that differs:
+# - LOOPREGS's RegionCodeCycles stored once at a loop's entry (patch 0385): Spirit Tracks's registers and timing
+#   differ from frame 224, its sound from 478, its RAM at 3 frames; TWEWY's registers at 4 frames from 889; every
+#   line that turns LOOPREGS off (jit_no, jit_old) gives this run frame for frame
+loopcode y MELONDS_JIT_NOLOOPCODE=1
+# - a write drops only the blocks in its 16 bytes (patch 0016): Spirit Tracks's registers and timing at frame 63 alone
+inval16 y jit.inval16=off
+# - the guest's flags kept in the host's NZCV across instructions (patch 0007's LAZYFLAGS; MELONDS_JIT_NOKEEPFLAGS
+#   turns it off too): Platinum's registers at frame 1477 alone, nothing else
+lazyflags y MELONDS_JIT_NOLAZYFLAGS=1
+# melonDS's AArch64 JIT's code generation (patches 0001-0386): every MELONDS_JIT_NO* part, PINREGS, the slice chain
+# and LOOPREGS (settings: the variables for those are values the settings set themselves)
+jit_no y MELONDS_JIT_NOFASTENTRY=1 MELONDS_JIT_NOCONDEXIT=1 MELONDS_JIT_NOMEMADDR=1 MELONDS_JIT_NOCODESTORES=1 MELONDS_JIT_NODEAD=1 MELONDS_JIT_NOEXITSTUB=1 MELONDS_JIT_NODYNADDR=1 MELONDS_JIT_NODYNCACHE=1 MELONDS_JIT_NODYNCOLD=1 MELONDS_JIT_NOEXITPC=1 MELONDS_JIT_NOSELFLOOP=1 MELONDS_JIT_NONTPC=1 MELONDS_JIT_NOENTRYX26=1 MELONDS_JIT_NOKEEPFLAGS=1 MELONDS_JIT_NOLAZYFLAGS=1 MELONDS_JIT_NOFLAGSTUB=1 MELONDS_JIT_NOFOLDEXIT=1 MELONDS_JIT_NOCP15NOP=1 MELONDS_JIT_NOSTOPMASK=1 MELONDS_JIT_NOREGIONSTUB=1 MELONDS_JIT_NODYN2=1 MELONDS_JIT_NODYNIMM=1 MELONDS_JIT_NOCONDDYN=1 MELONDS_JIT_NOFASTIRQ=1 MELONDS_JIT_NOLINK=1 MELONDS_JIT_NOFASTLDM=1 MELONDS_JIT_NOLOOPREGS=1 MELONDS_JIT_NOLOOPTS=1 MELONDS_JIT_NOLOOPSIGNED=1 MELONDS_JIT_NOLOOPLAZY=1 MELONDS_JIT_NOLOOPXFER=1 MELONDS_JIT_NOLOOPFOLLOW=1 MELONDS_JIT_NOLOOPMULTI=1 MELONDS_JIT_NOLOOPCODE=1 jit.pinregs=off jit.slice_chain=off jit.loopregs=off
+# the code before patch 0007, byte for byte (and with it no PINREGS, slice chain or entry without prologue)
+jit_old y jit.codegen=old
+# the JIT's memory, IO and code-invalidation paths and the slice loop's region swaps (0005, 0010, 0017, 0019, 0071,
+# 0072, 0085, 0087, 0088, 0120-0122; 0016 is inval16, above); jit.hugepages and jit.fastclz change no emulation (the host's pages, the
+# compiler's own speed)
+jit_mem y jit.iofast=off jit.vramfast=off jit.iodirect=off jit.wram7fast=off render.vramtrack_skip=off jit.hotsmc=off jit.hotidx=off jit.ldm_mainram=off jit.divblock=off jit.region_pair=off jit.region_trio=off jit.lookup_prefetch=off jit.hugepages=off jit.fastclz=off
+# the sound mixer (0013, 0070)
+fast_mix y core.fast_mix=off core.fast_samples=off
+# the scheduler and the slice loop (0006, 0009, 0031)
+loop n core.fast_loop=off core.fast_sched=off core.fast_timers=off core.halt_skip=off
+# DMA: main RAM bursts, blocks into VRAM and into the GX FIFO (0013, 0018, 0020; MELONDS_GXBLOCK has no setting)
+dma n core.fast_dma=off core.dma_block=off MELONDS_GXBLOCK=0
+# the geometry engine's fast paths and the GX FIFO's (0011, 0050, 0060-0066, 0080-0082, 0140)
+geom n render.geom_fast=off render.geom_batch=off render.geom_fifo=off render.geom_queue=off render.geom_switch=off render.geom_reject=off render.geom_sort=off render.gx_dmafast=off render.gx_dmarun=off render.gx_dmatime=off render.gx_batch=off render.gx_str=off
+# the polygon build on a worker thread (0083): off in the player's configuration, on here
+geom_thread n render.geom_thread=on
+# the ROM mapped and read in the background (0015)
+rom_map n rom.map=off
+# The 2D engine's thread and paths and Gengis's: they draw the pictures, which reach the emulated state only through
+# display capture (into VRAM); the pictures themselves aren't compared (difftest hashes none)
+twod_thread n render.2d_thread=off
+twod n render.2d_fast=off render.2d_lazy=off render.2d_merge=off render.2d_skip=off render.2d_ring=shared render.2d_hires_shown=off render.3d_share=off render.3d_wait2d=off render.2d_kick=16
+gengis n render.gengis_threads=1 render.gengis_wake=3 render.gengis_help=2 render.gengis_reuse=0 render.gengis_texinval=0 render.gengis_trim=0 render.gengis_zva=0 render.gengis_hrneon=0
+
+# Left out, and why:
+# - not exact by design (another timing or picture): core.slice, core.arm9_mhz, core.card_fast, jit=off,
+#   render.renderer=soft, render.scale (docs/superpowers/results/2026-12-repeat.md: each repeats, none equals the
+#   player's run)
+# - off in the player's configuration already: jit.flagstub (MELONDS_JIT_NOFLAGSTUB is set unless it is on; in
+#   jit_no too), MELONDS_DMACAPBLOCK, core.fast_gxdma, core.fast_spu, render.cap_unit_a, render.gengis_defer,
+#   render.gengis_lazy
+# - values the settings above set, not switches: MELONDS_JIT_OLDCODEGEN (jit.codegen), MELONDS_JIT_SLICECHAIN
+#   (jit.slice_chain), MELONDS_JIT_PINREGS/PINREGS7 (jit.pinregs), MELONDS_JIT_LOOPREGS (jit.loopregs),
+#   MELONDS_IOFAST and MELONDS_IOFAST_ROUTES (jit.iofast), MELONDS_MEMFAST (jit.vramfast, jit.iodirect,
+#   render.vramtrack_skip, jit.wram7fast), MELONDS_JIT_INVAL16, MELONDS_JIT_HOTSMC, MELONDS_JIT_HOTIDX,
+#   MELONDS_DMABLOCK, MELONDS_JIT_HUGEPAGE, MELONDS_JIT_SOFTCLZ, MELONDS_GEOM*, MELONDS_GX* (their settings)
+# - readouts and tests' own: MELONDS_IOSTATS, MELONDS_JIT_STATS (jit.stats), MELONDS_JIT_EXITSTATS,
+#   MELONDS_JIT_LOOPLOG, MELONDS_HALTSKIP_STATS, MELONDS_JIT_PERFMAP/PERFDIR, MELONDS_J3AB* (debug builds),
+#   MELONDS_GEOMSAB (a sabotage for the geometry thread's checks), MELONDS_JIT_LOOPRELINKOLD (brings back a hang)
+# - BananaJIT's (jit.fastloads, jit.link, ..., BANANAJIT_*): the handheld ships melonDS's JIT
+# - only at 3x/4x or under kms: render.2d_out_skip, render.gengis_units*, render.gengis_keyskip, kms.*

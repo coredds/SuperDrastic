@@ -66,6 +66,14 @@ extern volatile struct { u32 magic, mode, level, ramp, max, cpu; } cfg;
 static s16 h[ROWS + 1][COLS + 1];      /* heights, 4.12 */
 static volatile u32 sink;
 
+/* The result block, for an interpreter-against-JIT check (bananads-difftest --region on it; BananaDS's
+   tools/device-check.sh, BananaLinux #270): a checksum of the surfaces of the first RESULT_FRAMES frames, counted by
+   the ARM9's own frames, then "DONE". The rest of main RAM can't compare: the JIT and the interpreter take different
+   times to boot (the JIT's ARM9 was still filling the sub screen at frame 6), so their frame counters, and the
+   surfaces computed from them, stay that far apart. */
+#define RESULT_FRAMES 64
+volatile struct { u32 magic, frames, level, sum; } stress_result;
+
 /* the libc calls clang may emit for struct copies / loops */
 void *memset(void *d, int c, unsigned long n) { unsigned char *p = d; while (n--) *p++ = (unsigned char)c; return d; }
 void *memcpy(void *d, const void *s, unsigned long n) { unsigned char *p = d; const unsigned char *q = s; while (n--) *p++ = *q++; return d; }
@@ -200,6 +208,15 @@ int main(void) {
         MTX_IDENT = 0;
         for (u32 i = 0; i < level; i++) layer(i, frame);
         for (u32 i = 0, x = frame; i < cfg.cpu; i++) x = x * 1103515245u + 12345u, sink = x;
+        if (frame < RESULT_FRAMES) {                          /* the last layer's surface, into the result block */
+            u32 sum = stress_result.sum;
+            for (int y = 0; y <= ROWS; y++)
+                for (int x = 0; x <= COLS; x++) sum = sum * 31u + (u16)h[y][x];
+            stress_result.sum = sum;
+            stress_result.level = level;
+            stress_result.frames = frame + 1;
+            if (frame + 1 == RESULT_FRAMES) stress_result.magic = 0x454E4F44;   /* "DONE" */
+        }
         SWAP_BUF = 0;                                         /* auto-sort translucent, Z-buffering */
         wait_vblank();
         sub_screen_frame(level, frame);

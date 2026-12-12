@@ -21,6 +21,11 @@
 //                           2D or 3D path, a DMA to VRAM) shows here before main RAM, if it ever does
 //     --audio               hash the sound too: the samples SPU::ReadOutput hands the frontend, as headless drains
 //                           them each frame (headless.audio_dump's bytes), in a running hash over the frames so far
+//     --hashes FILE         run A only, and write its hashes to FILE, a line per hashed frame: "<frame> <ram> <regs>
+//                           <timing> <vram> <audio>" (16 hex digits each; 0 for a part not asked for). Two processes'
+//                           files compare as text (tools/device-check.sh): a switch read once per process (a static
+//                           set at its first use, as MELONDS_DMABLOCK or MELONDS_JIT_NOFASTLDM) keeps run A's value
+//                           in run B, so in one process its off and on runs would be the same run (BananaLinux #270)
 //
 // The first line says what differed: "DIFFERENT after frame N: " and the parts that did, of ram, regs, timing,
 // vram, audio (with --every, at the first frame that differs). The report under it shows main RAM's bytes, the
@@ -83,6 +88,7 @@ struct Opts {
     uint32_t dump_addr = 0, dump_len = 0;
     std::vector<std::string> a{"jit=off"}, b{"jit=on"};
     std::string input;
+    std::string hashes;  // --hashes: run A's hashes to this file, no run B
     long from = 0;
     bool fresh = false;
     bool regs = false;
@@ -121,8 +127,17 @@ static std::vector<Press> parse_input(const std::string& spec) {
     return out;
 }
 
+// FNV-1a's step on 8 bytes at a time: byte by byte, hashing main RAM and VRAM after every frame took ~40% of a
+// 1800-frame run on the handheld (57 s against 33). Each step is one-to-one in the state and in the word, so a run
+// that differs in one word still ends with another hash.
 static uint64_t fnv(const uint8_t* p, size_t n, uint64_t h = 1469598103934665603ull) {
-    for (size_t i = 0; i < n; i++) h = (h ^ p[i]) * 1099511628211ull;
+    size_t i = 0;
+    for (; i + 8 <= n; i += 8) {
+        uint64_t w;
+        memcpy(&w, p + i, 8);
+        h = (h ^ w) * 1099511628211ull;
+    }
+    for (; i < n; i++) h = (h ^ p[i]) * 1099511628211ull;
     return h;
 }
 
@@ -263,6 +278,7 @@ int main(int argc, char** argv) {
         if (s == "--frames" && i + 1 < argc) o.frames = strtol(argv[++i], nullptr, 0);
         else if (s == "--every") o.every = true;
         else if (s == "--input" && i + 1 < argc) o.input = argv[++i];
+        else if (s == "--hashes" && i + 1 < argc) o.hashes = argv[++i];
         else if (s == "--from" && i + 1 < argc) o.from = strtol(argv[++i], nullptr, 0);
         else if (s == "--fresh-save") o.fresh = true;
         else if (s == "--regs") o.regs = true;
@@ -290,8 +306,8 @@ int main(int argc, char** argv) {
         } else if (s[0] != '-') o.rom = s;
         else {
             fprintf(stderr, "usage: bananads-difftest [--frames N] [--region ADDR:LEN] [--every] [--from N] "
-                            "[--input SPEC] [--fresh-save] [--regs] [--timing] [--vram] [--audio] [--a K=V]... "
-                            "[--b K=V]... rom.nds\n");
+                            "[--input SPEC] [--fresh-save] [--regs] [--timing] [--vram] [--audio] [--hashes FILE] "
+                            "[--a K=V]... [--b K=V]... rom.nds\n");
             return 2;
         }
     }
@@ -300,6 +316,24 @@ int main(int argc, char** argv) {
 
     std::vector<Hash> ha, hb;
     run(o, o.a, o.frames, &ha, nullptr, nullptr);
+    if (!o.hashes.empty()) {
+        FILE* fp = fopen(o.hashes.c_str(), "w");
+        if (!fp) {
+            perror(o.hashes.c_str());
+            return 2;
+        }
+        for (size_t i = 0; i < ha.size(); i++) {
+            fprintf(fp, "%ld", o.every ? (long)i + 1 : o.frames);
+            for (int p = 0; p < H_PARTS; p++) fprintf(fp, " %016llx", (unsigned long long)ha[i].h[p]);
+            fprintf(fp, "\n");
+        }
+        if (fclose(fp) != 0) {
+            perror(o.hashes.c_str());
+            return 2;
+        }
+        printf("run A's hashes of %zu frames in %s\n", ha.size(), o.hashes.c_str());
+        return 0;
+    }
     long f = run(o, o.b, o.frames, &hb, o.every ? &ha : nullptr, nullptr);
     // With --every, run B stops at the first frame that differs (f < frames, or the last frame itself).
     const Hash& ra = o.every ? ha[hb.size() - 1] : ha.back();
