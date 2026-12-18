@@ -389,6 +389,12 @@ if(DRM_FOUND AND BANANADS_KMS)
     add_test(NAME shader-filter COMMAND bananads-shader-filter-test)
 endif()
 
+# The in-game menu and its pop-ups in BananaOS's accent colour, a user theme's shade too (tests/menu_accent_test.c).
+add_executable(bananads-menu-accent-test tests/menu_accent_test.c src/lang.c)
+target_include_directories(bananads-menu-accent-test PRIVATE src)
+target_link_libraries(bananads-menu-accent-test PRIVATE pthread m)
+add_test(NAME menu-accent COMMAND bananads-menu-accent-test)
+
 # BananaJIT's encoder against LLVM's assembler (runs on any host: it only encodes).
 add_executable(bananads-jit-encodings tests/jit_encodings.cpp)
 target_include_directories(bananads-jit-encodings PRIVATE jit)
