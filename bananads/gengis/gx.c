@@ -287,6 +287,37 @@ static void gx_polygon(gx_t *H, const gx_poly *p, unsigned bin_top, unsigned bin
     if (trim & 1 && line0 == 0) { sp += 4; line0 = 1; nl--; }
     if (trim & 2 && line0 + (unsigned)nl == GX_CL) nl--;
     if (nl <= 0) return;
+    if (flags & 2) {
+        /* Centre each pixel's texcoord sample by half an output pixel in texel steps (|du|/(2C) and
+         * |dv|/(2C) in 12.4: 8 for a 1texel/pixel span at 1x, 4 at 2x, 2 at 3x and 4x; near 0 for magnified
+         * spans, where half a texel is several pixels), always upward in texcoord value. The hi-res span
+         * machinery (recip_u interpolation, (s << 15) >> 16 >> 3 in the kernels) truncates at every step (the
+         * walker's edge interpolation, the st parameter, the kernels' shifts), and every truncation lowers
+         * the texcoord value, whatever the step's direction: at 1x a texel is one pixel wide and every sample
+         * is on a texel boundary, so the lost epsilon drops samples into the previous texel (measured: 43 of
+         * 187 texels never sampled on a text line, glyphs shredded); at 2x-4x the same bias jitters glyph
+         * stroke widths instead (measured on Strange Journey's dialogue quads: hundreds of glyph pixels
+         * differing from the soft renderer at each scale, 0 with this offset at 1x, 2x, 3x and 4x). The
+         * offset must not follow the step's sign (with a negative step the truncations already leave samples
+         * just inside the right texel, and following the sign pushed mirrored quads into the texel before
+         * their range) nor be a fixed half texel (on magnified spans that is several pixels, shifting the
+         * background seen through translucent quads: a grey block at the dialogue box's right edge).
+         * DraStic's native interpolation has no such step. */
+        for (int l = 0; l < nl; l++) {
+            uint32_t *st = (uint32_t *)(sp + 4 * GX_SPS + 4 * l);
+            const uint32_t dst = *(const uint32_t *)(sp + 5 * GX_SPS + 4 * l);
+            const unsigned C = *(const uint16_t *)(sp + 9 * GX_SPS + 4 * l);
+            if (!C) continue;
+            /* half an output pixel in texel steps: |du|/(2C) in 12.4 (8 for a 1texel/pixel span at 1x, 4 at
+             * 2x, 2 at 3x and 4x; near 0 for magnified spans, where half a texel is several pixels) */
+            const int du = (int16_t)(uint16_t)dst, dv = (int16_t)(uint16_t)(dst >> 16);
+            const int offs = (du < 0 ? -du : du) / (2 * (int)C);
+            const int offt = (dv < 0 ? -dv : dv) / (2 * (int)C);
+            uint16_t s = (uint16_t)*st, t = (uint16_t)(*st >> 16);
+            s = (uint16_t)(s + offs); t = (uint16_t)(t + offt);
+            *st = (uint32_t)s | (uint32_t)t << 16;
+        }
+    }
     uint8_t *rec = (uint8_t *)p->rec;
     if (gx_stats) {             /* render.gengis_stats: the span pixels rasterized (the counts: array 9's low halves) */
         const uint16_t *cnt = (const uint16_t *)(sp + 9 * GX_SPS);
