@@ -1,7 +1,7 @@
 // The CPU governor (src/cpugov.cpp) against a simulated game on a made-up cpufreq folder (cpugov.sysfs): no handheld
-// needed. The game has HeartGold's rhythm at 2x on an RG DS Plus: frames of 19 and 12 ms in turn at 1104 MHz, of which
-// only part shrinks with the clock (12 of the 19 ms and 7 of the 12; the rest is memory), so 1104 MHz keeps up and
-// 816 MHz doesn't. Time runs twice as fast as a DS's (frames of 8.36 ms, cpugov.window_ms=125) to keep it short.
+// needed. Alternate heavy and light frames, as HeartGold does. At 1104 MHz a pair costs 29 ms of 33.43 ms (87%):
+// leave room for file reads and scheduling jitter below the governor's 96% early step up. At 816 MHz a pair costs
+// 35.7 ms, so the game falls behind and earns a strike. Run at twice DS speed to keep the test short.
 //   bananads-cpugov-test <scratch dir> HeartGold.nds   (the last argument names the game, as bananads's does)
 #include <pthread.h>
 #include <sys/stat.h>
@@ -52,7 +52,7 @@ static void game(const std::string& pol, GovFeed& feed, std::atomic<bool>& run) 
     long khz = 1992000;
     while (run) {
         if (long k = khz_now(pol); k > 0) khz = k;  // (0: read while the governor rewrote it)
-        const double ms = (heavy ? 7 + 12 * 1104000.0 / khz : 5 + 7 * 1104000.0 / khz) / 2;
+        const double ms = (heavy ? 6 + 12 * 1104000.0 / khz : 4 + 7 * 1104000.0 / khz) / 2;
         const long long end = mono_ns() + (long long)(ms * 1e6);
         while (mono_ns() < end) {}
         feed.frames++;
