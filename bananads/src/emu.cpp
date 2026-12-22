@@ -1,4 +1,5 @@
 #include "emu.h"
+#include "dsi_boot.h"
 #ifdef BANANADS_GENGIS
 #include "gengis_renderer.h"
 #endif
@@ -647,7 +648,7 @@ void Emu::export_dsi_saves() {
 // Without the user's NAND, the DSi's region and languages (HWINFO_S.dat, which melonDS's direct boot copies to
 // 0x02FFFD68) were zeros: region Japan, no language, so a European DSiWare title (3D Space Tank, game code KDXV)
 // came up in Japanese. They are the ones a DSi of the game's own region has (the last letter of its game code,
-// GBATEK's "DSi Regions"); the user's NAND keeps its own
+// GBATEK's "DSi Regions"); the user's NAND keeps its own when the title allows it
 void Emu::set_dsi_region() {
     NDSCart::CartCommon* cart = nds_->NDSCartSlot.GetCart();
     if (!cart) return;
@@ -849,12 +850,11 @@ bool Emu::load_rom(const std::string& path) {
             Log(LogLevel::Info, "[dsi] .cia: content of %zu bytes at 0x%zx, not encrypted\n", cia.len, cia.off);
         }
     }
-    // the console: console = auto (the default: a DSi for a game only a DSi plays, unit code 3 - DSiWare and DSi-only
-    // cartridges; a DS for the rest, DSi-enhanced games included, as they play on a DS), ds or dsi
+    // Pick the console after extracting the game's own header from a .cia.
     {
         const u8 unit = romdata[0x12];
         const std::string want = cfg_.str("console", "auto");
-        dsi_ = want == "dsi" || (want != "ds" && unit == 3);
+        dsi_ = use_dsi(want, romdata.get(), romlen);
         if (dsi_) Log(LogLevel::Info, "[dsi] DSi mode (console=%s, unit code %u)\n", want.c_str(), unit);
     }
     rom_path_ = path;
@@ -1241,7 +1241,9 @@ bool Emu::load_rom(const std::string& path) {
             const auto t = dsi_settings(cfg_);
             for (u32 i = 0; i < 0x128; i += 4) nds_->ARM9Write32(0x02000400 + i, le32(t.Bytes + 0x88 + i));
         }
-        if (!dsi_user_nand_) set_dsi_region();
+        // Direct boot copied the title's region mask (header 0x1b0) and the NAND settings to RAM.
+        if (!keep_nand_region(dsi_user_nand_, nds_->ARM9Read8(0x02FFFD70), nds_->ARM9Read32(0x02FFE1B0)))
+            set_dsi_region();
         check_secure_area();
     }
     setup_slice();

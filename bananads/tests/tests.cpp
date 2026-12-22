@@ -19,6 +19,7 @@
 #include "SPI_Firmware.h"
 #include "config.h"
 #include "emu.h"
+#include "dsi_boot.h"
 #include "ffspeed.h"
 #include "frontend/mic_blow.h"  // melonDS's blow recording (its tree, as fetched or given by BANANADS_MELONDS_DIR)
 extern "C" {
@@ -638,6 +639,28 @@ static bool bytes_in_dir(const std::string& dir, const std::string& bytes) {
     return found;
 }
 
+static void test_dsi_boot() {
+    uint8_t header[0x238]{};
+    CHECK(!use_dsi("auto", header, sizeof header));
+    header[0x12] = 3;
+    CHECK(use_dsi("auto", header, sizeof header));
+    header[0x12] = 2;
+    CHECK(!use_dsi("auto", header, sizeof header));
+    CHECK(use_dsi("dsi", header, sizeof header));
+    header[0x234] = 4;
+    header[0x236] = 3;
+    CHECK(!use_dsi("auto", header, 0x237));
+    CHECK(use_dsi("auto", header, sizeof header));
+    CHECK(!use_dsi("ds", header, sizeof header));
+    header[0x12] = 0;
+    CHECK(!use_dsi("auto", header, sizeof header));
+
+    CHECK(keep_nand_region(true, 1, 0x02));
+    CHECK(!keep_nand_region(true, 1, 0x0c));
+    CHECK(!keep_nand_region(true, 32, 0xffffffff));
+    CHECK(!keep_nand_region(false, 1, 0xffffffff));
+}
+
 static void test_dsi_saves() {
     char dir_tmpl[] = "/tmp/bananads-save-test-XXXXXX";
     char* dir = mkdtemp(dir_tmpl);
@@ -791,6 +814,7 @@ int main() {
     test_wfc();
     test_ff_menu();
     test_ff_menu_language();
+    test_dsi_boot();
     test_dsi_saves();
     test_dsi_save_cycles();
     if (fails) {
