@@ -296,28 +296,18 @@ static unsigned tex_min_alpha(const poly_t *P, unsigned cap) {
 
 #undef PP
 #define PP (&P)
-/* Centre each textured span's texcoord sample by half an output pixel in texel steps (|du|/(2C) and
- * |dv|/(2C) in 12.4, always upward in texcoord value), applied to the span block before any kernel or
- * deferred pass reads it. The pipeline's truncations (the walker's edge interpolation, the st parameter,
- * (s << 15) >> 16 >> 3 in the kernels) all lower the texcoord value, whatever the step's direction: at 1x
- * the lost epsilon drops samples into the previous texel (glyphs shredded, texels skipped); at 2x-3x it
- * jitters glyph stroke widths. A fixed half texel would overshoot on magnified spans and, following the
- * step's sign, push mirrored quads into the texel before their range. Measured on Strange Journey's
- * dialogue quads (the same scene in BananaDS, where this is in gx_polygon): glyph pixels differing from
- * the soft renderer go to 0 at 1x, 2x and 3x. */
+/* A span without perspective (flag 0x20) steps by recip_u, whose st parameter is truncated: a texcoord that goes up
+ * along the span comes out low, by more than the kernels' rounding (0x400) makes up for once the span takes over 64
+ * texels (0x400 units of 1/16), and where samples are on texel boundaries (text, 1 texel a DS pixel) that is the texel
+ * before: uneven, wobbling glyphs. One unit more, before any kernel or deferred pass reads the spans, puts it back. No more than that: half a pixel's worth takes the wrong texel in textures drawn
+ * smaller than they are. A texcoord that goes down is low towards the right texel already (tools/rast/ut/t_fused.c). */
 void centre_texcoords(uint8_t *spans, unsigned sps, unsigned nlines, unsigned flags) {
-    if (!(flags & 2)) return;
+    if ((flags & 0x22) != 0x22) return;
     for (unsigned l = 0; l < nlines; l++) {
-        uint32_t *st = (uint32_t *)(spans + 4 * sps + 4 * l);
-        const uint32_t dst = *(const uint32_t *)(spans + 5 * sps + 4 * l);
-        const unsigned C = *(const uint16_t *)(spans + 9 * sps + 4 * l);
-        if (!C) continue;
-        const int du = (int16_t)(uint16_t)dst, dv = (int16_t)(uint16_t)(dst >> 16);
-        const int offs = (du < 0 ? -du : du) / (2 * (int)C);
-        const int offt = (dv < 0 ? -dv : dv) / (2 * (int)C);
-        uint16_t s = (uint16_t)*st, t = (uint16_t)(*st >> 16);
-        s = (uint16_t)(s + offs); t = (uint16_t)(t + offt);
-        *st = (uint32_t)s | (uint32_t)t << 16;
+        uint16_t *st = (uint16_t *)(spans + 4 * sps + 4 * l);
+        const int16_t *dst = (const int16_t *)(spans + 5 * sps + 4 * l);
+        st[0] += dst[0] > 0x400;
+        st[1] += dst[1] > 0x400;
     }
 }
 
