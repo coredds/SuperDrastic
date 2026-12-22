@@ -299,8 +299,9 @@ static unsigned tex_min_alpha(const poly_t *P, unsigned cap) {
 /* A span without perspective (flag 0x20) steps by recip_u, whose st parameter is truncated: a texcoord that goes up
  * along the span comes out low, by more than the kernels' rounding (0x400) makes up for once the span takes over 64
  * texels (0x400 units of 1/16), and where samples are on texel boundaries (text, 1 texel a DS pixel) that is the texel
- * before: uneven, wobbling glyphs. One unit more, before any kernel or deferred pass reads the spans, puts it back. No more than that: half a pixel's worth takes the wrong texel in textures drawn
- * smaller than they are. A texcoord that goes down is low towards the right texel already (tools/rast/ut/t_fused.c). */
+ * before: uneven, wobbling glyphs. One unit more, before any kernel or deferred pass reads the spans, puts it back.
+ * No more than that: half a pixel's worth takes the wrong texel in textures drawn smaller than they are. A texcoord
+ * that goes down is low towards the right texel already (tools/rast/ut/t_fused.c). */
 void centre_texcoords(uint8_t *spans, unsigned sps, unsigned nlines, unsigned flags) {
     if ((flags & 0x22) != 0x22) return;
     for (unsigned l = 0; l < nlines; l++) {
