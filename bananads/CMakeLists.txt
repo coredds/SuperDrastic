@@ -423,6 +423,28 @@ set_tests_properties(difftest PROPERTIES SKIP_RETURN_CODE 77)
 add_test(NAME ramhash-cmp COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/ramhash_cmp_test.sh
     ${CMAKE_CURRENT_SOURCE_DIR}/tools/ramhash-cmp.sh)
 
+if(CMAKE_CROSSCOMPILING AND CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
+    find_program(BANANADS_QEMU_AARCH64 qemu-aarch64)
+    if(CMAKE_SYSROOT)
+        set(qemu_prefix_default ${CMAKE_SYSROOT})
+    else()
+        set(qemu_prefix_default /usr/aarch64-linux-gnu)
+    endif()
+    set(BANANADS_QEMU_LD_PREFIX ${qemu_prefix_default} CACHE PATH "qemu-aarch64 -L: the aarch64 libraries for the checks")
+endif()
+
+if(BANANADS_GENGIS)
+    add_executable(bananads-gengis-test tests/gengis_test.c)
+    target_link_libraries(bananads-gengis-test PRIVATE gengis m)
+    if(CMAKE_CROSSCOMPILING AND BANANADS_QEMU_AARCH64)
+        set_property(TARGET bananads-gengis-test PROPERTY CROSSCOMPILING_EMULATOR
+            "${BANANADS_QEMU_AARCH64};-L;${BANANADS_QEMU_LD_PREFIX}")
+    endif()
+    if(NOT CMAKE_CROSSCOMPILING OR BANANADS_QEMU_AARCH64)
+        add_test(NAME gengis COMMAND bananads-gengis-test)
+    endif()
+endif()
+
 # melonDS #2813's checks (BananaLinux #270), on a game's state: the ARM64 JIT's register-jump functions against
 # ARMv5/ARMv4::JumpTo (tools/thunkcheck.cpp), and the cycles its compiled blocks charge against the interpreter's
 # (tools/jitcycles.cpp). They check that compiler's AArch64 code, so only with it.
@@ -444,13 +466,6 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64" AND BANANADS_JIT STREQUAL "mel
     # directly on an aarch64 host, under qemu-aarch64 (with the sysroot's libraries) when cross-compiled; skipped (77)
     # without qemu or the ROM.
     if(CMAKE_CROSSCOMPILING)
-        find_program(BANANADS_QEMU_AARCH64 qemu-aarch64)
-        if(CMAKE_SYSROOT)
-            set(qemu_prefix_default ${CMAKE_SYSROOT})
-        else()
-            set(qemu_prefix_default /usr/aarch64-linux-gnu)
-        endif()
-        set(BANANADS_QEMU_LD_PREFIX ${qemu_prefix_default} CACHE PATH "qemu-aarch64 -L: the aarch64 libraries for the checks")
         set(check_runner ${BANANADS_QEMU_AARCH64} ${BANANADS_QEMU_LD_PREFIX})
     else()
         set(check_runner native -)
