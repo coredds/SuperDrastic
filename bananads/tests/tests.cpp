@@ -706,6 +706,9 @@ static void test_dsi_boot() {
     CHECK(use_dsi("dsi", header, sizeof header));
     header[0x234] = 4;
     header[0x236] = 3;
+    memcpy(header + 0x0c, "####", 4);  // homebrew (BlocksDS's ndstool writes this category and unit code 2)
+    CHECK(!use_dsi("auto", header, sizeof header));
+    memcpy(header + 0x0c, "KPPP", 4);  // Pop Island
     CHECK(!use_dsi("auto", header, 0x237));
     CHECK(use_dsi("auto", header, sizeof header));
     CHECK(!use_dsi("ds", header, sizeof header));
@@ -713,6 +716,7 @@ static void test_dsi_boot() {
     CHECK(!use_dsi("auto", header, sizeof header));
 
     CHECK(keep_nand_region(true, 1, 0x02));
+    CHECK(keep_nand_region(true, 1, 0));  // no mask: nothing excluded
     CHECK(!keep_nand_region(true, 1, 0x0c));
     CHECK(!keep_nand_region(true, 32, 0xffffffff));
     CHECK(!keep_nand_region(false, 1, 0xffffffff));
