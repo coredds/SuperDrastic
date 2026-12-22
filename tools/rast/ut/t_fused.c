@@ -30,6 +30,36 @@ static void depth(int backend, int w, int delta, int expected) {
     }
 }
 
+static void stripes(int scale, int mirror) {
+    uint32_t span[11][44] = {0}, colors[128], recip[382] = {0};
+    static uint8_t ctx[0x24020] __attribute__((aligned(64)));
+    const int width = 127 * scale;
+    for (int i = 0; i < 128; i++) colors[i] = 0x1f000000 | (i & 63);
+    memset(ctx, 0, sizeof ctx);
+    memset(ctx + CTX_ATTR, 0xff, width * 4);
+    poly_t p = {.ctx = ctx, .attr_off = CTX_ATTR, .id_off = CTX_IDBUF, .sps = 0xb0,
+                .lstride = 0x800, .id_stride = 0x200, .recip = recip, .recip_u = recip,
+                .A = 31, .flags = 0x36, .texels32 = colors, .tw = 128, .th = 1, .ms = CLAMP, .mt = CLAMP};
+    recip[width] = (0x7fffffffu + width) / width;
+    span[0][0] = 0x1000;
+    span[4][0] = mirror ? 127 * 16 - 16 / scale : 0;
+    span[5][0] = (uint16_t)((mirror ? -127 : 127) * 16);
+    span[6][0] = 0x1ff01ff;
+    span[8][0] = 0x1ff0000;
+    span[9][0] = width;
+    uint8_t *s = (uint8_t *)span;
+    centre_texcoords(s, p.sps, 1, p.flags);
+    line_px(&p, s, s, 0, NULL);
+    for (int x = 0; x < width; x++) {
+        unsigned want = (mirror ? 126 - x / scale : x / scale) & 63;
+        if (((uint32_t *)ctx)[x] != (0x1f000000 | want)) {
+            fprintf(stderr, "%dx mirror=%d at %d expected stripe %u\n", scale, mirror, x, want);
+            failures++;
+            break;
+        }
+    }
+}
+
 static void palette(unsigned format, unsigned highest, unsigned entries) {
     uint8_t tex[0x50] = { [0x49] = format };
     uint8_t indices[19] = { [18] = highest };  /* maximum is in the scalar tail */
@@ -45,6 +75,15 @@ static void palette(unsigned format, unsigned highest, unsigned entries) {
 }
 
 int main(void) {
+    uint32_t spans[11][44] = {0};
+    spans[5][0] = 0x80000010;  /* empty line */
+    spans[5][1] = 0x00100001;  /* magnified: less than one subtexel of correction */
+    spans[9][1] = 128;
+    centre_texcoords((uint8_t *)spans, 0xb0, 2, 2);
+    if (spans[4][0] || spans[4][1]) failures++;
+    spans[9][0] = 2;
+    centre_texcoords((uint8_t *)spans, 0xb0, 1, 0);
+    if (spans[4][0]) failures++;
     palette(8, 0, 1);
     palette(8, 58, 59);
     palette(8, 255, 256);
@@ -57,5 +96,9 @@ int main(void) {
                 depth(b, 0, sign * deltas[i], i < 4);
                 depth(b, 1, sign * deltas[i], i == 0);
             }
+    for (int scale = 2; scale <= 3; scale++) {
+        stripes(scale, 0);
+        stripes(scale, 1);
+    }
     return failures != 0;
 }
