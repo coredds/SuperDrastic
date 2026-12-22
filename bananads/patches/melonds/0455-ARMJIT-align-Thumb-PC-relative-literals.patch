@@ -8,7 +8,8 @@ The x64 half is the fix proposed in #2816.
 
 ARM64 only, and not in #2816: the load itself took its base from MapReg(15), but with literal optimizations
 ARMInstrInfo leaves R15 out of a Thumb LDR_PCREL's source registers, so it has no host register and the load read
-from about address 0, word-aligned instructions included. R15 is a constant here, as x64 has it.
+from about address 0, word-aligned instructions included. R15 is a constant here, as x64 has it. Umberto-DEV had found
+both ARM64 halves before (melonDS #2746 and #2747, closed unmerged), with R15 made a source register instead.
 
 diff --git a/src/ARMJIT_x64/ARMJIT_LoadStore.cpp b/src/ARMJIT_x64/ARMJIT_LoadStore.cpp
 --- a/src/ARMJIT_x64/ARMJIT_LoadStore.cpp
