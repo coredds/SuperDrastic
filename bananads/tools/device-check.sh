@@ -175,10 +175,13 @@ hashrun() {
     hr_a=""
     for hr_s in $PLAYER $RTC save.dir=$W/saves $4; do hr_a="$hr_a --a $hr_s"; done
     rm -f "$1"
+    # a data folder of its own: a game's first WFC connection saves wfcsettings.bin there, and the next run, which
+    # loads it, is another game from then on (Black 2, frame 42)
+    rm -rf "$W/hd"; mkdir -p "$W/hd"
     # shellcheck disable=SC2086
     (
         for hr_e in $3; do export "${hr_e?}"; done
-        BANANADS_DATA=$W/d exec "$DT" --every --regs --timing --vram --audio --fresh-save --frames "$FRAMES" $hr_a \
+        BANANADS_DATA=$W/hd exec "$DT" --every --regs --timing --vram --audio --fresh-save --frames "$FRAMES" $hr_a \
             --hashes "$1" "$2"
     ) > "$1.txt" 2>&1
 }
