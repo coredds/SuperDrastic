@@ -68,9 +68,9 @@ jobs:
       - name: "melonDS's ARM64 JIT charges the interpreter's cycles (melonDS #2813; thunkcheck, jitcycles; qemu)"
         run: |
           set -o pipefail
-          ctest --test-dir build-a64 -R '^(thunkcheck|jitcycles)$' --no-tests=error --output-on-failure | tee ctest-a64.txt
+          ctest --test-dir build-a64 -R '^(thunkcheck|jitcycles|gengis)$' --no-tests=error --output-on-failure | tee ctest-a64.txt
           # both skip (77) without qemu-aarch64 or the stress ROM and ctest stays green: here each must have run
-          for t in thunkcheck jitcycles; do
+          for t in thunkcheck jitcycles gengis; do
             grep -Eq " $t \.+ +Passed" ctest-a64.txt || { echo "$t didn't run"; exit 1; }
           done
       - name: BananaJIT (aarch64, qemu) gives the interpreter's pictures
