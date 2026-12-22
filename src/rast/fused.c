@@ -296,6 +296,31 @@ static unsigned tex_min_alpha(const poly_t *P, unsigned cap) {
 
 #undef PP
 #define PP (&P)
+/* Centre each textured span's texcoord sample by half an output pixel in texel steps (|du|/(2C) and
+ * |dv|/(2C) in 12.4, always upward in texcoord value), applied to the span block before any kernel or
+ * deferred pass reads it. The pipeline's truncations (the walker's edge interpolation, the st parameter,
+ * (s << 15) >> 16 >> 3 in the kernels) all lower the texcoord value, whatever the step's direction: at 1x
+ * the lost epsilon drops samples into the previous texel (glyphs shredded, texels skipped); at 2x-3x it
+ * jitters glyph stroke widths. A fixed half texel would overshoot on magnified spans and, following the
+ * step's sign, push mirrored quads into the texel before their range. Measured on Strange Journey's
+ * dialogue quads (the same scene in BananaDS, where this is in gx_polygon): glyph pixels differing from
+ * the soft renderer go to 0 at 1x, 2x and 3x. */
+void centre_texcoords(uint8_t *spans, unsigned sps, unsigned nlines, unsigned flags) {
+    if (!(flags & 2)) return;
+    for (unsigned l = 0; l < nlines; l++) {
+        uint32_t *st = (uint32_t *)(spans + 4 * sps + 4 * l);
+        const uint32_t dst = *(const uint32_t *)(spans + 5 * sps + 4 * l);
+        const unsigned C = *(const uint16_t *)(spans + 9 * sps + 4 * l);
+        if (!C) continue;
+        const int du = (int16_t)(uint16_t)dst, dv = (int16_t)(uint16_t)(dst >> 16);
+        const int offs = (du < 0 ? -du : du) / (2 * (int)C);
+        const int offt = (dv < 0 ? -dv : dv) / (2 * (int)C);
+        uint16_t s = (uint16_t)*st, t = (uint16_t)(*st >> 16);
+        s = (uint16_t)(s + offs); t = (uint16_t)(t + offt);
+        *st = (uint32_t)s | (uint32_t)t << 16;
+    }
+}
+
 const layout_t layout_2x = { 0xb0, 0x800, CTX_ATTR, CTX_IDBUF, 0x200, 0x400, 512, 32, 0, CTX_SYS };
 
 void f_setup_4x(uint8_t *ctx, uint8_t *spans, uint8_t *poly, uint8_t *buf, unsigned line0, unsigned nlines,
