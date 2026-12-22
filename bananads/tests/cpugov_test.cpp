@@ -44,6 +44,9 @@ static long long mono_ns() {  // (busy for that long: a thread's CPU clock would
     return t.tv_sec * 1000000000LL + t.tv_nsec;
 }
 
+// the kernel's thermal cap (kHz, 0: none): it lowers scaling_max_freq below what the governor wrote
+static std::atomic<long> cap{0};
+
 // the game: its frames on this thread, paced as the KMS frontend's emulator thread
 static void game(const std::string& pol, GovFeed& feed, std::atomic<bool>& run) {
     pthread_setname_np(pthread_self(), "bds-emu");
@@ -52,6 +55,7 @@ static void game(const std::string& pol, GovFeed& feed, std::atomic<bool>& run) 
     long khz = 1992000;
     while (run) {
         if (long k = khz_now(pol); k > 0) khz = k;  // (0: read while the governor rewrote it)
+        if (cap && khz > cap) khz = cap, put(pol + "scaling_max_freq", std::to_string(khz));
         const double ms = (heavy ? 6 + 12 * 1104000.0 / khz : 4 + 7 * 1104000.0 / khz) / 2;
         const long long end = mono_ns() + (long long)(ms * 1e6);
         while (mono_ns() < end) {}
@@ -61,9 +65,11 @@ static void game(const std::string& pol, GovFeed& feed, std::atomic<bool>& run) 
     }
 }
 
-// one game session of `seconds` from the top clock: the clock it ended at, and the frames late in its last `quiet` s
+// one game session of `seconds` from the top clock, capped at `cap_khz` from `cap_at` s on: the clock it ended at, and
+// the frames late in its last `quiet` s
 struct Result { long khz, late; };
-static Result session(const std::string& dir, const std::string& pol, long min_khz, double seconds, double quiet) {
+static Result session(const std::string& dir, const std::string& pol, long min_khz, double seconds, double quiet,
+                      long cap_khz = 0, double cap_at = 0) {
     put(pol + "scaling_max_freq", "1992000");
     Config cfg;
     cfg.set("cpugov.sysfs", pol);
@@ -75,10 +81,13 @@ static Result session(const std::string& dir, const std::string& pol, long min_k
     std::atomic<bool> run{true};
     std::thread th([&] { game(pol, feed, run); });
     cpugov_start(cfg, &feed);
-    std::this_thread::sleep_for(std::chrono::duration<double>(seconds - quiet));
+    std::this_thread::sleep_for(std::chrono::duration<double>(cap_at));
+    cap = cap_khz;
+    std::this_thread::sleep_for(std::chrono::duration<double>(seconds - quiet - cap_at));
     const long before = feed.late;
     std::this_thread::sleep_for(std::chrono::duration<double>(quiet));
     const Result r{khz_now(pol), feed.late - before};
+    cap = 0;
     cpugov_stop();
     run = false;
     th.join();
@@ -100,7 +109,8 @@ int main(int argc, char** argv) {
     put(pol + "scaling_governor", "performance");
     put(pol + "scaling_available_frequencies", "408000 600000 816000 1104000 1416000 1608000 1800000 1992000 ");
     put(pol + "cpuinfo_max_freq", "1992000");
-    remove((dir + "/memory/" + argv[argc - 1] + ".2x").c_str());
+    const std::string mem_file = dir + "/memory/" + argv[argc - 1] + ".2x";
+    remove(mem_file.c_str());
 
     // from the top clock down to 1104 MHz (four steps of 5 s each here: DOWN_AFTER windows) and no lower: the floor
     Result r = session(dir, pol, 1104000, 26, 4);
@@ -110,12 +120,23 @@ int main(int argc, char** argv) {
     r = session(dir, pol, 816000, 40, 4);
     CHECK(r.khz == 1104000);
     CHECK(r.late == 0);
-    const std::string mem = get(dir + "/memory/" + argv[argc - 1] + ".2x");
-    CHECK(mem.find("816000 ") == 0);
+    CHECK(get(mem_file).find("816000 ") == 0);
     // the next session: 816 MHz still banned from the start, so it settles at 1104 MHz without being late there
     r = session(dir, pol, 816000, 26, 8);
     CHECK(r.khz == 1104000);
     CHECK(r.late == 0);
+
+    // the SoC warm, the cap at 1800 MHz: 816 MHz is below it, so its late frames are its own and ban it all the same
+    remove(mem_file.c_str());
+    r = session(dir, pol, 816000, 40, 4, 1800000, 0.5);
+    CHECK(r.khz == 1104000);
+    CHECK(r.late == 0);
+    CHECK(get(mem_file).find("816000 ") == 0);
+    // hot, the cap at 816 MHz once it settled at 1104: the late frames are the cap's, and no clock is banned for them
+    remove(mem_file.c_str());
+    r = session(dir, pol, 1104000, 36, 8, 816000, 26);
+    CHECK(r.late > 0);
+    CHECK(get(mem_file).empty());
 
     if (fails) {
         fprintf(stderr, "%d governor checks failed\n", fails);

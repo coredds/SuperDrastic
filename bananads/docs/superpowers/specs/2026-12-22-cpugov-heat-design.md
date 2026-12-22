@@ -1,6 +1,6 @@
 # cpugov: a clock that was too slow stays banned while the SoC is warm
 
-Status: waiting for approval. Size: a small change (`src/cpugov.cpp`, its test, `docs/SETTINGS.md`).
+Status: approved 22 December 2026. Size: a small change (`src/cpugov.cpp`, its test, `docs/SETTINGS.md`).
 
 ## Why
 
@@ -43,8 +43,8 @@ cooling state of 1 only caps at 1800 MHz. A frame late at 1416 MHz then is 1416 
 
 ## The change
 
-1. `hot` becomes "the cooling state is above 0 **and** the allowed clock is below the one cpugov set". The log line says
-   so when it applies.
+1. `hot` becomes "the allowed clock is below the one cpugov set", now or in the window before (the cap may lift within a
+   window). The log line says so when it applies. The cooling state isn't read any more: the allowed clock says it all.
 2. A second step, tried on its own after the first and kept only if it measurably helps: a late frame within 2 s of a
    step up goes straight to the top clock instead of one more step.
 
