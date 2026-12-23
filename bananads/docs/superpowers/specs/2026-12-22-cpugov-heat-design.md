@@ -1,6 +1,10 @@
 # cpugov: a clock that was too slow stays banned while the SoC is warm
 
-Status: waiting for approval. Size: a small change (`src/cpugov.cpp`, its test, `docs/SETTINGS.md`).
+Status: tried and dropped, 23 December 2026 (b5f9297, reverted). Solatorobo from the player's save, on the RG DS Plus's
+panels with the player's shader, three runs each: late frames 11, 51, 44 before and 215, 32, 409 with it. The diagnosis
+below was wrong: the cap isn't mostly at 1800 MHz. In all six runs the kernel had the CPU at 816..1416 MHz while cpugov
+asked for more in nearly every window with a late frame (70 to 76 C at most). The slowdown is the heat's; which clock is
+banned hardly matters then. Platinum: the same four steps down to 1104 MHz with both.
 
 ## Why
 
